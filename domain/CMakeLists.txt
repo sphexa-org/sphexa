@@ -43,6 +43,9 @@ if(CSTONE_WITH_CUDA)
         find_package(CUDAToolkit)
         # Thrust and CUB are part of CUDAToolkit
         set(CSTONE_THRUST_LIBS "")
+        # CUDA installs its CMake package config files in lib64/cmake/, which
+        # is not searched by default on Debian-style multiarch systems
+        set_property(GLOBAL PROPERTY FIND_LIBRARY_USE_LIB64_PATHS ON)
         find_package(Thrust REQUIRED CONFIG)
         thrust_create_target(ThrustOMP HOST OMP DEVICE OMP)
         set(CMAKE_CUDA_STANDARD 20)
