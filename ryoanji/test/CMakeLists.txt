@@ -48,6 +48,8 @@ add_executable(${testname}
         nbody/kernel.cpp
         nbody/traversal_cpu.cpp
         nbody/ewald_cpu.cpp
+        fmm/cartesian_qpole_fmm.cpp
+        fmm/fmm_cpu.cpp
         test_main.cpp)
 
 target_compile_options(${testname} PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
