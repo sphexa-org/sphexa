@@ -315,8 +315,32 @@ int main(int argc, char** argv)
     if (rank == 0)
     {
         csvStream.open("io_summary.csv");
-        csvStream << "step,payload_bytes,io_write_max_s,io_write_mean_s,payload_GiB_per_s\n";
+        csvStream << std::setprecision(17);
     }
+
+    // CSVData-2: every line carries name, value pairs (no header row), so
+    // runs can be concatenated and skimmed; see benchkit.plot
+    auto writeDumpLine = [&csvStream](size_t step, size_t dump, size_t numRanks, uint64_t numParticlesGlobal,
+                                      size_t numSteps, size_t writeFreq, size_t stepsPerFile,
+                                      const sphexa::IOOptions& ioOptions, size_t numFields, size_t totalBytesPerDump,
+                                      double maxDt, double tAvg, double gbs)
+    {
+        csvStream << "CSVData-2"
+                  << ", benchmark, sphexa-iobench"
+                  << ", step, " << step << ", dump, " << dump                                                      //
+                  << ", ranks, " << numRanks                                                                       //
+                  << ", particles, " << numParticlesGlobal                                                         //
+                  << ", steps, " << numSteps                                                                       //
+                  << ", dump_every, " << writeFreq                                                                 //
+                  << ", steps_per_file, " << stepsPerFile                                                          //
+                  << ", backend, " << ioBackendName(ioOptions.backend) << ", collective, " << ioOptions.collective //
+                  << ", staging_bytes, " << ioOptions.stagingBytes << ", fields, " << numFields                    //
+                  << ", payload_bytes, " << totalBytesPerDump << ", io_write_max_s, " << maxDt                     //
+                  << ", io_write_mean_s, " << tAvg                                                                 //
+                  << ", payload_GiB_per_s, " << gbs                                                                //
+                  << "\n";
+        csvStream.flush();
+    };
 
     size_t numDumps    = 0;
     size_t lastFileIdx = size_t(-1);
@@ -381,9 +405,8 @@ int main(int argc, char** argv)
                       << "): " << double(totalBytesPerDump) / (1024. * 1024.) << " MiB in " << maxDt
                       << " s (slowest rank), " << gbs << " GB/s\n";
             stats.push_back({step, double(totalBytesPerDump), maxDt, tAvg, path});
-            csvStream << step << ',' << totalBytesPerDump << ',' << std::setprecision(10) << maxDt << ',' << tAvg << ','
-                      << gbs << '\n';
-            csvStream.flush();
+            writeDumpLine(step, numDumps, numRanks, numParticlesGlobal, numSteps, writeFreq, stepsPerFile, ioOptions,
+                          numFields, totalBytesPerDump, maxDt, tAvg, gbs);
         }
     }
 
