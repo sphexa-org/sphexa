@@ -131,8 +131,7 @@ public:
         size_t last  = domain.endIndex();
 
         domain.exchangeHalos(std::tie(get<"m">(d)), get<"ax">(d), get<"ay">(d));
-        computeGroups(first, last, groups_);
-        timer.step("computeGroups");
+        setGroupsAllActive(first, last, groups_);
         updateSmoothingLengthIterative(groups_.view(), d, domain.box());
         timer.step("updateSmoothingLengthIterative");
         findNeighborsSfc(groups_.view(), d, domain.box(), true);

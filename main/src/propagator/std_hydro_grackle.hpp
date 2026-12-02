@@ -169,8 +169,7 @@ public:
         size_t first = domain.startIndex();
         size_t last  = domain.endIndex();
 
-        computeGroups(first, last, groups_);
-        timer.step("computeGroups");
+        setGroupsAllActive(first, last, groups_);
         updateSmoothingLengthIterative(groups_.view(), d, domain.box());
         timer.step("updateSmoothingLengthIterative");
         findNeighborsSfc(groups_.view(), d, domain.box());
