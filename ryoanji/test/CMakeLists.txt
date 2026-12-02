@@ -1,6 +1,6 @@
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(setup_GTest)
-include(ryoanji_add_test)
+include(ryoanji_add_executable_test)
 
 set(RYOANJI_TEST_INCLUDE_DIRS ${CSTONE_DIR} ${CSTONE_TEST_DIR} ${PROJECT_SOURCE_DIR}/src)
 
