@@ -185,7 +185,7 @@ public:
 
         d.resize(domain.nParticlesWithHalos());
 
-        computeGroups(domain.startIndex(), domain.endIndex(), groups_);
+        setGroupsAllActive(domain.startIndex(), domain.endIndex(), groups_);
         activeRungs_ = groups_.view();
 
         reallocate(activeRungs_.numGroups(), d.getAllocGrowthRate(), groupDt_, groupIndices_);
