@@ -26,7 +26,8 @@ namespace ryoanji
 
 /*! @brief Compute approximate body accelerations with Barnes-Hut
  *
- * @param[in]    grp            fixed-size groups to allow restricting the force calculation to subsets of target particles
+ * @param[in]    grp            fixed-size groups to allow restricting the force calculation to subsets of target
+ *                              particles
  * @param[in]    leaves         cornerstone leaf-cell array, size is @p numLeaves + 1, on device
  * @param[in]    numLeaves      number of leaf cells in @p leaves
  * @param[in]    box            global coordinate bounding box
