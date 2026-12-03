@@ -40,6 +40,11 @@ void createStirringModes(Dataset& d, T Lx, T Ly, T Lz, size_t st_maxmodes, T sti
 
     const T twopi = 2.0 * M_PI;
 
+    // grow the mode buffers to full capacity in case they were trimmed down to a smaller
+    // number of modes by a previous call, e.g. through TurbulenceData::initModes
+    if (d.amplitudes.size() < st_maxmodes) { d.amplitudes.resize(st_maxmodes); }
+    if (d.modes.size() < st_maxmodes * ndim) { d.modes.resize(st_maxmodes * ndim); }
+
     // characteristic k for scaling the amplitude below
     T kc = stirMin;
     if (spectForm == 1) { kc = 0.5 * (stirMin + stirMax); }
