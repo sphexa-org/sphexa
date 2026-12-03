@@ -160,7 +160,7 @@ TEST(CentralPotentials, testEinsteinPrecession)
     EXPECT_NEAR(ay[1], ay_newton[1] * correction_factor, 1e-8);
     EXPECT_NEAR(az[1], az_newton[1] * correction_factor, 1e-8);
 
-    const double a_abs = correction_factor * std::sqrt(ax_newton[0] * ax_newton[0] + ax_newton[1] * ax_newton[1] +
-                                                       ax_newton[2] * ax_newton[2]);
+    const double a_abs = correction_factor *
+                         std::sqrt(norm2(cstone::Vec3<double>{ax_newton[0], ay_newton[0], az_newton[0]}));
     EXPECT_NEAR(dt, std::sqrt(dist / a_abs), 1e-8);
 }
