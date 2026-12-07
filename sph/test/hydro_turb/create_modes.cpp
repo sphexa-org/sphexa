@@ -26,7 +26,7 @@ TEST(Turbulence, spectForm1_unifdimensions)
     T      stirMax     = 3.000000000000000 * twopi / Lx;
     T      stirMin     = (1.0) * twopi / Lx;
     size_t ndim        = 3;
-    int    numModes    = 0;
+    size_t numModes    = 0;
     bool verbose = true;
 
     sph::TurbulenceData<T, cstone::execution::Cpu> turbulenceData(TurbulenceConstants(), verbose);
@@ -69,7 +69,7 @@ TEST(Turbulence, spectForm1_nonunifdimensions)
     T       stirMax     = 3.000000000000001 * twopi / Lx;
     T       stirMin     = (0.999999999999999) * twopi / Lx;
     size_t  ndim        = 3;
-    int     numModes    = 0;
+    size_t  numModes    = 0;
     bool verbose = true;
 
     sph::TurbulenceData<T, cstone::execution::Cpu> turbulenceData(TurbulenceConstants(), verbose);

@@ -131,7 +131,6 @@ public:
     }
 
 private:
-
     void uploadModes()
     {
         if constexpr (cstone::execution::HaveGpu<Exec>{})
