@@ -139,6 +139,15 @@ int main(int argc, char** argv)
 
     propagator->addCounters(pmroot, getNumLocalRanks(numRanks));
     propagator->activateFields(simData);
+    //! @brief --nonfluid-frac needs the ptype particle-class field. Whether ptype is allocated is decided by the
+    //! propagator's field activation (only ve-pt conserves ptype), so reject an incompatible combination here, with
+    //! a clear message, instead of relying on the check inside markNonFluidFraction alone
+    if (nonFluidFrac > 0.0 and not simData.hydro.isAllocated("ptype"))
+    {
+        throw std::runtime_error("--nonfluid-frac requires the particle-class field 'ptype', which is only "
+                                 "allocated by the 've-pt' propagator, but --prop " +
+                                 propChoice + " was selected\n");
+    }
     propagator->load(initCond, fileReader.get());
     auto box = simInit->init(rank, numRanks, problemSize, simData, fileReader.get());
 
@@ -154,10 +163,12 @@ int main(int argc, char** argv)
     if (!parser.exists("-o")) { outFile += fileWriter->suffix(); }
     if (writeEnabled)
     {
-        //! @brief persist the non-fluid fraction option with the IC: travels into the dump's file attributes
-        //! and is re-applied automatically on restart (marking is idempotent)
+        //! @brief persist the effective non-fluid fraction with the IC: it travels into the dump's file attributes
+        //! and lets a restart detect a changed fraction request (see applyNonFluidFraction). Persist what was
+        //! actually applied, not the raw CLI request: when restored ptype ignored the request, no fraction is written.
         InitSettings extra;
-        if (nonFluidFrac > 0.0) { extra[nonFluidFracKey] = nonFluidFrac; }
+        double       persistFrac = simInit->nonFluidFractionToPersist();
+        if (persistFrac > 0.0) { extra[nonFluidFracKey] = persistFrac; }
         writeSettings(simInit->constants(), outFile, fileWriter.get(), extra);
     }
     if (rank == 0) { std::cout << "Data generated for " << d.numParticlesGlobal << " global particles\n"; }
@@ -319,8 +330,9 @@ void printHelp(char* name, int rank)
                 \t for finding particle-particle interactions\n\n");
 
         printf("\t--nonfluid-frac F \t Mark fraction F of the particles as non-fluid (gravity-only).\n\
-                \t Per-init option, idempotent on restarts: a ptype-bearing restart re-marks the same ids,\n\
-                \t restarts from dumps without ptype mark from scratch; the value is persisted with the IC.\n\
+                \t Per-init option, persisted with the IC. A restart keeps the ptype of the input dump: with\n\
+                \t non-fluid particles present the fraction is not re-applied and a different --nonfluid-frac\n\
+                \t is rejected; dumps without ptype are marked from scratch.\n\
                 \t [0:0.5], or [0:1] with --nonfluid-contiguous. [default 0]\n\n");
 
         printf("\t--nonfluid-contiguous \t Use contiguous selection (ids < F*Ntotal) with --nonfluid-frac instead\n\

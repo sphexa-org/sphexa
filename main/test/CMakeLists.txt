@@ -1,6 +1,7 @@
 
 set(UNIT_TESTS
         init/grid.cpp
+        init/utils.cpp
         io/arg_parser.cpp
         io/h5part_wrapper.cpp
         io/id_tag_utils.cpp
@@ -23,14 +24,18 @@ endif ()
 if (SPH_EXA_WITH_CUDA AND SPH_EXA_WITH_H5HUT)
     set(testname frontend_units_cuda)
     add_executable(${testname}
+            init/utils_gpu.cu
             io/id_tag_utils_gpu.cu
             test_main.cpp)
     target_include_directories(${testname} PRIVATE
+                               ${MPI_CXX_INCLUDE_PATH}
                                ${COOLING_DIR}
                                ${SPH_DIR}
                                ${CSTONE_DIR}
                                ${PROJECT_SOURCE_DIR}/main/src)
-    target_link_libraries(${testname} PUBLIC cstone_gpu io io_gpu sph_gpu OpenMP::OpenMP_CXX CUDA::cudart GTest::gtest_main)
+    target_link_libraries(${testname} PUBLIC cstone_gpu io io_gpu sph_gpu OpenMP::OpenMP_CXX CUDA::cudart
+                          ${MPI_CXX_LIBRARIES} GTest::gtest_main)
+
     add_test(NAME ${testname} COMMAND ${testname})
     install(TARGETS ${testname} RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR}/main)
     unset(testname)

@@ -73,6 +73,9 @@ template<class T>
 extern std::tuple<T, T> minMax(execution::Gpu exec, const T* first, const T* last);
 
 template<class T>
+extern bool hasNaN(execution::Gpu exec, const T* first, const T* last);
+
+template<class T>
 T maxNormSquare(execution::Gpu exec, const T* x, const T* y, const T* z, size_t numElements);
 
 template<class T>
@@ -176,6 +179,14 @@ extern void selectCopy(execution::Gpu exec, const TS* src, LocalIndex n, const S
 /*! @brief stable partition of [0:n) into fluid (ptype == 0) and non-fluid (ptype != 0) elements
  *
  * Writes both permutations in one pass, see the CPU version in primitives_acc.hpp for the contract.
+ *
+ * Throws std::runtime_error if nFluid is out of [0, n] or if any buffer is null. In debug builds it
+ * additionally verifies nFluid against the number of fluid elements in [0:n) (read back from the
+ * device-side non-fluid scan) and throws if they disagree. Release builds cannot afford that readback,
+ * so an inconsistent in-range nFluid is not diagnosed there; the kernel then drops out-of-range
+ * destinations instead of writing out of bounds, but cannot produce a valid partition either. For n == 0
+ * the call is a no-op and all buffers may be null (empty vectors).
+ *
  * @param workspace  scratch of length >= n, holds the exclusive scan of the non-fluid flags in between
  */
 extern void stablePartition(execution::Gpu exec,

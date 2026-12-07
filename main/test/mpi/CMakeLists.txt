@@ -8,6 +8,10 @@ function(addFrontendMpiTest source exename testname ranks)
     target_include_directories(${exename} PRIVATE ${CSTONE_DIR} ${SPH_DIR} ${PROJECT_SOURCE_DIR}/main/src)
 endfunction()
 
+addFrontendMpiTest(init_utils.cpp init_utils GlobalInitUtils 2)
+target_include_directories(init_utils PRIVATE ${COOLING_DIR})
+target_link_libraries(init_utils PRIVATE io)
+
 if (SPH_EXA_WITH_H5HUT)
     addFrontendMpiTest(hdf5.cpp hdf5io HDF5IO 2)
     target_link_libraries(hdf5io PRIVATE io)

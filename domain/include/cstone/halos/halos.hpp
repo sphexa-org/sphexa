@@ -49,6 +49,9 @@ public:
     {
     }
 
+    //! @brief the communicator this instance was constructed with (the domain communicator)
+    MPI_Comm comm() const { return comm_; }
+
     /*! @brief Determine halo send/receive indices by informing remote notes which halos are required locally
      *
      * @param[in]  leaves      (focus) tree leaves

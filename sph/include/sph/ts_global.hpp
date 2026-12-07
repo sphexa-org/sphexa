@@ -71,6 +71,7 @@ auto accelerationTimestep(size_t first, size_t last, const Dataset& d)
 }
 
 //! @brief limit time-step based on divergence of velocity, this is called in the propagator when Divv is available
+//! Computes Krho / max|divv| over [first, last); a zero maximum imposes no constraint (+inf).
 template<class Dataset>
 auto rhoTimestep(size_t first, size_t last, const Dataset& d)
 {
@@ -79,25 +80,41 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
 
     using T = std::decay_t<decltype(*d.divv.data())>;
 
-    T maxDivv = -INFINITY;
+    T maxAbsDivv = 0;
     if constexpr (d.useGpu)
     {
         if (d.divv.empty()) { throw std::runtime_error("Divv needs to be available in rhoTimestep\n"); }
-        auto minmax =
+        auto [minDivv, maxDivv] =
             cstone::minMax(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last);
-        maxDivv = std::get<1>(minmax);
+        // Propagate a NaN divergence explicitly instead of relying on std::max(NaN, x) == x.
+        // A NaN that is not an extremum is invisible to the min/max reduction (all comparisons with
+        // NaN are false), so the full range has to be scanned, like the CPU path below does.
+        if (std::isnan(minDivv) || std::isnan(maxDivv) ||
+            cstone::hasNaN(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last))
+        {
+            maxAbsDivv = std::numeric_limits<T>::quiet_NaN();
+        }
+        else { maxAbsDivv = std::max(std::abs(minDivv), std::abs(maxDivv)); }
     }
     else
     {
         if (d.divv.empty()) { throw std::runtime_error("Divv needs to be available in rhoTimestep\n"); }
 
-#pragma omp parallel for reduction(max : maxDivv)
+        // Propagate a NaN divergence instead of relying on std::max alone (std::max drops NaN, which
+        // would silently hide a broken divv). Matches the explicit full-range NaN scan of the GPU path.
+        bool anyNonFinite = false;
+#pragma omp parallel for reduction(max : maxAbsDivv) reduction(|| : anyNonFinite)
         for (size_t i = first; i < last; ++i)
         {
-            maxDivv = std::max(d.divv[i], maxDivv);
+            maxAbsDivv = std::max(maxAbsDivv, std::abs(d.divv[i]));
+            anyNonFinite = anyNonFinite || std::isnan(d.divv[i]);
         }
+        if (anyNonFinite) { maxAbsDivv = std::numeric_limits<T>::quiet_NaN(); }
     }
-    return d.Krho / std::abs(maxDivv);
+
+    // no divergence constraint if divv is identically zero over the range
+    if (maxAbsDivv == 0) return std::numeric_limits<typename Dataset::RealType>::infinity();
+    return d.Krho / maxAbsDivv;
 }
 
 template<class Dataset, class... Ts>

@@ -7,10 +7,12 @@
  * SPDX-License-Identifier: MIT License
  */
 
-/*! @brief 2-rank test syncing a domain and halo-exchanging a uint8_t particle field
+/*! @brief 2-rank test syncing a domain and halo-exchanging uint8_t and real particle fields
  *
- * Exercises the domain exchangeHalos path with a uint8_t field (e.g. ptype). On the GPU build,
- * the send path requires the GATHER_RANGES(uint8_t, unsigned) instantiation to link.
+ * Exercises the domain exchangeHalos path with a uint8_t field (e.g. ptype) and a real field (m).
+ * On the GPU build, the send path requires the GATHER_RANGES(uint8_t, unsigned) instantiation to
+ * link. The distinct, non-uniform masses verify that halo slots carry the true per-particle m, not
+ * a homogenized m[first] fill (cf. fillMassHalos in sph/particles_data.hpp).
  */
 
 #include <gtest/gtest.h>
@@ -34,12 +36,20 @@ using namespace cstone;
 constexpr int numGlobal = 12;
 
 template<class T>
-void initGlobal(std::vector<T>& x, std::vector<T>& y, std::vector<T>& z, std::vector<T>& h, std::vector<uint8_t>& ptype)
+void initGlobal(std::vector<T>& x,
+                std::vector<T>& y,
+                std::vector<T>& z,
+                std::vector<T>& h,
+                std::vector<T>& m,
+                std::vector<uint8_t>& ptype)
 {
-    x     = {0.0, 0.11, 0.261, 0.281, 0.301, 0.321, 0.521, 0.541, 0.561, 0.761, 0.781, 1.000};
-    y     = {0.0, 0.12, 0.262, 0.282, 0.302, 0.322, 0.522, 0.542, 0.562, 0.762, 0.781, 1.000};
-    z     = {0.0, 0.13, 0.263, 0.283, 0.303, 0.323, 0.523, 0.543, 0.563, 0.763, 0.781, 1.000};
-    h     = {0.1, 0.101, 0.102, 0.103, 0.104, 0.105, 0.106, 0.107, 0.108, 0.109, 0.110, 0.111};
+    x = {0.0, 0.11, 0.261, 0.281, 0.301, 0.321, 0.521, 0.541, 0.561, 0.761, 0.781, 1.000};
+    y = {0.0, 0.12, 0.262, 0.282, 0.302, 0.322, 0.522, 0.542, 0.562, 0.762, 0.781, 1.000};
+    z = {0.0, 0.13, 0.263, 0.283, 0.303, 0.323, 0.523, 0.543, 0.563, 0.763, 0.781, 1.000};
+    h = {0.1, 0.101, 0.102, 0.103, 0.104, 0.105, 0.106, 0.107, 0.108, 0.109, 0.110, 0.111};
+    // distinct, non-uniform and exactly representable in float, so a homogenized m[first] halo fill
+    // would be detected
+    m     = {0.5, 1.25, 2.75, 3.5, 0.875, 5.25, 6.5, 7.125, 8.75, 9.5, 10.25, 11.5};
     ptype = {1, 0, 3, 0, 0, 2, 7, 0, 5, 1, 0, 4};
 }
 
@@ -51,39 +61,41 @@ std::size_t globalIndex(T x, const std::vector<T>& xGlobal)
     return it == xGlobal.end() ? std::size_t(-1) : std::size_t(it - xGlobal.begin());
 }
 
-//! @brief check ptype per particle: buffer slots are SFC-ordered, so identify each particle by its
-//!       (unique) x coordinate and compare against the true global ptype
-template<class T>
-void checkPtype(const std::vector<T>& x,
-                const std::vector<uint8_t>& ptype,
+//! @brief check @p field per particle: buffer slots are SFC-ordered, so identify each particle by its
+//!       (unique) x coordinate and compare against the true global values
+//!
+//! Covers the whole buffer incl. halos.
+template<class T, class Field>
+void checkField(const std::vector<T>& x,
+                const std::vector<Field>& field,
                 const std::vector<T>& xGlobal,
-                const std::vector<uint8_t>& ptypeGlobal)
+                const std::vector<Field>& fieldGlobal)
 {
-    ASSERT_EQ(x.size(), ptype.size());
+    ASSERT_EQ(x.size(), field.size());
     for (std::size_t i = 0; i < x.size(); ++i)
     {
         std::size_t j = globalIndex(x[i], xGlobal);
         ASSERT_NE(j, std::size_t(-1)) << "particle x = " << x[i] << " not found in global set";
-        EXPECT_EQ(ptype[i], ptypeGlobal[j]) << "buffer slot " << i << " (x = " << x[i] << ")";
+        EXPECT_EQ(field[i], fieldGlobal[j]) << "buffer slot " << i << " (x = " << x[i] << ")";
     }
 }
 
-//! @brief fill the owned range [start:end) of @p ptype with the true values, matching particles by (unique) x
+//! @brief fill the owned range [start:end) of @p field with the true values, matching particles by (unique) x
 //!
-//! Halo slots of @p ptype are left untouched.
-template<class T>
-void fillOwnedPtype(std::vector<uint8_t>& ptype,
+//! Halo slots of @p field are left untouched.
+template<class T, class Field>
+void fillOwnedField(std::vector<Field>& field,
                     const std::vector<T>& x,
                     LocalIndex start,
                     LocalIndex end,
                     const std::vector<T>& xGlobal,
-                    const std::vector<uint8_t>& ptypeGlobal)
+                    const std::vector<Field>& fieldGlobal)
 {
     for (LocalIndex i = start; i < end; ++i)
     {
         std::size_t j = globalIndex(x[i], xGlobal);
         ASSERT_NE(j, std::size_t(-1));
-        ptype[i] = ptypeGlobal[j];
+        field[i] = fieldGlobal[j];
     }
 }
 
@@ -94,9 +106,9 @@ void ptypeExchangeCpu(int rank, int numRanks)
     float theta    = 1.0;
     Domain<KeyType, T> domain(execution::cpu, rank, numRanks, bucketSize, bucketSize, theta, MPI_COMM_WORLD);
 
-    std::vector<T> xGlobal, yGlobal, zGlobal, hGlobal;
+    std::vector<T> xGlobal, yGlobal, zGlobal, hGlobal, mGlobal;
     std::vector<uint8_t> ptypeGlobal;
-    initGlobal(xGlobal, yGlobal, zGlobal, hGlobal, ptypeGlobal);
+    initGlobal(xGlobal, yGlobal, zGlobal, hGlobal, mGlobal, ptypeGlobal);
 
     // rank 0 gets particles with even index before the sync, rank 1 the odd ones
     std::vector<T> x, y, z, h;
@@ -116,11 +128,14 @@ void ptypeExchangeCpu(int rank, int numRanks)
 
     // fill the owned range with the true values; halo slots hold garbage until the exchange
     std::vector<uint8_t> ptype(x.size(), uint8_t(-1));
-    fillOwnedPtype(ptype, x, domain.startIndex(), domain.endIndex(), xGlobal, ptypeGlobal);
+    std::vector<T> m(x.size(), T(-1));
+    fillOwnedField(ptype, x, domain.startIndex(), domain.endIndex(), xGlobal, ptypeGlobal);
+    fillOwnedField(m, x, domain.startIndex(), domain.endIndex(), xGlobal, mGlobal);
 
-    domain.exchangeHalos(std::tie(ptype), s1, s2);
+    domain.exchangeHalos(std::tie(ptype, m), s1, s2);
 
-    checkPtype(x, ptype, xGlobal, ptypeGlobal);
+    checkField(x, ptype, xGlobal, ptypeGlobal);
+    checkField(x, m, xGlobal, mGlobal);
 }
 
 #ifdef SPH_EXA_PTYPE_GPU_TEST
@@ -134,9 +149,9 @@ void ptypeExchangeGpu(int rank, int numRanks)
     Domain<KeyType, T, execution::Gpu> domain(stream.exec(), rank, numRanks, bucketSize, bucketSize, theta,
                                               MPI_COMM_WORLD);
 
-    std::vector<T> xGlobal, yGlobal, zGlobal, hGlobal;
+    std::vector<T> xGlobal, yGlobal, zGlobal, hGlobal, mGlobal;
     std::vector<uint8_t> ptypeGlobal;
-    initGlobal(xGlobal, yGlobal, zGlobal, hGlobal, ptypeGlobal);
+    initGlobal(xGlobal, yGlobal, zGlobal, hGlobal, mGlobal, ptypeGlobal);
 
     std::vector<T> x, y, z, h;
     for (int i = rank; i < numGlobal; i += numRanks)
@@ -157,13 +172,17 @@ void ptypeExchangeGpu(int rank, int numRanks)
     // fill the owned range with the true values; halo slots are overwritten by the exchange
     std::vector<T> xBuf = toHost(d_x);
     std::vector<uint8_t> ptypeInit(d_x.size(), uint8_t(-1));
-    fillOwnedPtype(ptypeInit, xBuf, domain.startIndex(), domain.endIndex(), xGlobal, ptypeGlobal);
+    std::vector<T> mInit(d_x.size(), T(-1));
+    fillOwnedField(ptypeInit, xBuf, domain.startIndex(), domain.endIndex(), xGlobal, ptypeGlobal);
+    fillOwnedField(mInit, xBuf, domain.startIndex(), domain.endIndex(), xGlobal, mGlobal);
     DeviceVector<uint8_t> d_ptype = ptypeInit;
+    DeviceVector<T> d_m           = mInit;
 
     DeviceVector<char> sendBuf, recvBuf;
-    domain.exchangeHalos(std::tie(d_ptype), sendBuf, recvBuf);
+    domain.exchangeHalos(std::tie(d_ptype, d_m), sendBuf, recvBuf);
 
-    checkPtype(xBuf, toHost(d_ptype), xGlobal, ptypeGlobal);
+    checkField(xBuf, toHost(d_ptype), xGlobal, ptypeGlobal);
+    checkField(xBuf, toHost(d_m), xGlobal, mGlobal);
 }
 #endif
 

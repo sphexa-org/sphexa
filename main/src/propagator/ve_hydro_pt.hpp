@@ -50,9 +50,9 @@
  * recompute keys from the positions and resurrect them (identical to ve). Conserved totals
  * (mass/energy) intentionally drop while removals occur.
  *
- * SPH quantities of non-fluid particles (prho, divv, xm, nc, dtCourant, fluid-only -f
- * fields) are stale/undefined in dumps: they are computed on the fluid range only; the default output
- * set holds only finite values and shared observables are not ptype-filtered.
+ * SPH quantities of non-fluid particles (prho, divv, curlv, gradh, xm, nc, c11..c33, dV11..dV33,
+ * dtCourant, fluid-only -f fields) are stale/undefined in dumps: they are computed on the fluid range
+ * only; the default output set holds only finite values and shared observables are not ptype-filtered.
  *
  * @author Felix Thaler <thaler@cscs.ch>
  */
@@ -126,8 +126,8 @@ protected:
 
     /*! @brief second halo exchange helper, operating on the fluid-compacted index space
      *
-     * std::optional because Halos has no default constructor and the propagator is created before
-     * simData (and its communicator) exists; lazily constructed in the first sync().
+     * std::optional because Halos has no default constructor; construction happens lazily on the
+     * first sync(), where the domain (and its communicator) is available.
      */
     std::optional<cstone::Halos<KeyType>> fluidHalos_;
 
@@ -143,7 +143,10 @@ protected:
     bool iadTrioRequested_{false};
 
     //! @brief integrate step 3 marked particles for removal; the next sync drops them and then has to
-    //! sanitize the halo keys (see clearHaloRemovalMarks_)
+    //! sanitize the halo keys in both halo ranges, leading [0, startIndex) and trailing
+    //! [endIndex, nParticlesWithHalos) (see clearHaloRemovalMarks_: marks normally only reach the
+    //! trailing one because removeKey is the maximum key sorted to the end, the leading cleanup is
+    //! defensive)
     bool removalPending_{false};
 
     /*! @brief the list of conserved particles fields with values preserved between iterations
@@ -230,10 +233,21 @@ public:
 
         //! @brief lazily construct the fluid halo helper on the first sync
         //!
-        //! Halos builds everything inside exchangeRequests, so late construction is safe. Documented
-        //! assumption: simData.comm == the Domain's comm (both MPI_COMM_WORLD on every current path;
-        //! no accessor exists to assert it — a sub-comm Domain would deadlock here).
-        if (!fluidHalos_) { fluidHalos_.emplace(Base::rank_, simData.comm); }
+        //! Halos builds everything inside exchangeRequests, so late construction is safe. fluidHalos_ takes the
+        //! Domain's communicator, so both Halos instances (the main one inside the Domain and this one) share it
+        //! by construction: they use the same P2pTags::haloExchange + epoch tag space, where a divergent
+        //! communicator would cause tag/epoch mismatches and deadlock.
+        if (!fluidHalos_)
+        {
+#ifndef NDEBUG
+            // simData.comm is used for the observables and initialization; it must at least map the same
+            // process onto the same peer (congruent or identical), otherwise this propagator mixes comms.
+            int commRelation = MPI_CONGRUENT;
+            MPI_Comm_compare(simData.comm, domain.comm(), &commRelation);
+            assert(commRelation == MPI_IDENT || commRelation == MPI_CONGRUENT);
+#endif
+            fluidHalos_.emplace(Base::rank_, domain.comm());
+        }
     }
 
     void computeForces(DomainType& domain, DataType& simData) override
@@ -249,10 +263,12 @@ public:
         //! @brief step 8: output trio trigger, all-three-or-nothing, derived from the output selection
         //!
         //! Run-constant (setOutputFields runs once before the time-step loop; test the flag boolean,
-        //! not membership lookups). gradh is additionally consumed by the saveFields EOS recovery
-        //! pass, so the marking and the permanent allocation are trio-wide; requesting any one of
-        //! the three allocates all three. The trio stays out of DependentFields: its one halo
-        //! exchange (divv) uses the fluid pattern.
+        //! not membership lookups). The trio is retained when one of its members is dumped, or when
+        //! rho/p are dumped: those are not produced by the SPH step, so saveFields recomputes the EOS,
+        //! which needs a valid gradh (re-acquiring a released one would alias stale cIJ data).
+        //! prho/c deliberately do NOT trigger the trio: the phase-7 EOS already leaves them valid for
+        //! fluid particles, so saveFields only has to zero their non-fluid slots before writing.
+        //! The trio stays out of DependentFields: its one halo exchange (divv) uses the fluid pattern.
         using HydroData = std::decay_t<decltype(d)>;
         auto isOutput   = [&d](const char* name)
         {
@@ -260,7 +276,8 @@ public:
             return std::find(d.outputFieldIndices.begin(), d.outputFieldIndices.end(), fidx) !=
                    d.outputFieldIndices.end();
         };
-        iadTrioRequested_ = isOutput("divv") || isOutput("curlv") || isOutput("gradh");
+        iadTrioRequested_ =
+            isOutput("divv") || isOutput("curlv") || isOutput("gradh") || isOutput("rho") || isOutput("p");
 
         //! @brief step 1: single marking site (step 8) — mark the IAD trio dependent iff requested
         //!
@@ -281,10 +298,15 @@ public:
         //! @brief step 1 (contd): halo ptype + halo m on the focus-tree pattern set by the sync
         //!
         //! Halo m: sync delivers halos only for x,y,z,h, but computeXMass and gravity's upsweep
-        //! consume m over the whole buffer incl. halos. Replaces ve's homogeneous fillMassHalos
-        //! (dropped in step 6). Keys-as-receive-scratch safety: the GPU packed receive (scratch
-        //! keys) reaches into the owned range, but nothing reads keys before the next sync
-        //! recomputes them; the CPU path ignores the scratches.
+        //! consume m over the whole buffer incl. halos. Deliberately exchanges the true halo m
+        //! instead of ve's homogeneous fillMassHalos (dropped in step 6): non-fluid masses are
+        //! arbitrary and must not be overwritten by m[startIndex], the uniform-fluid-mass
+        //! approximation made by fillMassHalos (see ve_hydro.hpp). Not an oversight: owned outputs
+        //! are unaffected, and an all-fluid run with homogeneous masses reproduces ve exactly, while
+        //! with non-uniform masses halo m, and hence computeXMass and gravity, legitimately differ.
+        //! Keys-as-receive-scratch safety: the GPU packed receive (scratch keys) reaches into the
+        //! owned range, but nothing reads keys before the next sync recomputes them; the CPU path
+        //! ignores the scratches.
         domain.exchangeHalos(std::tie(d.ptype, d.m), get<"ax">(d), get<"keys">(d));
 
         //! @brief step 2: fluid-only leaf counts + exclusive scan
@@ -316,8 +338,10 @@ public:
         assert(fluidHalos_);
         fluidHalos_->exchangeRequests(domain.focusTree().treeLeaves(), domain.focusTree().assignment(),
                                       fluidLayoutHost_);
-        //! the request exchange is part of the fluidHaloExchange region (steps 3/7 share the name)
-        timer.step("fluidHaloExchange");
+        //! the request exchange only posts the fluid halo requests, the matching data exchanges are the
+        //! exchangeFluidHalos_ calls in step 7, so it gets its own timer bucket instead of being folded
+        //! into mpi::synchronizeHalos (which would attribute request posting to the synchronization)
+        timer.step("mpi::exchangeRequests");
 
         //! @brief step 4: partition into the fluid-compacted layout
         partition_(domain, simData, nFluid);
@@ -373,12 +397,12 @@ public:
         timer.step("XMass");
 
         exchangeFluidHalos_(domain, std::tie(get<"xm">(d)));
-        timer.step("fluidHaloExchange");
+        timer.step("mpi::synchronizeHalos");
 
         computeVe(d, domain.box());
         timer.step("Generalized Volume Elements");
         exchangeFluidHalos_(domain, get<"vx", "vy", "vz", "kx">(d));
-        timer.step("fluidHaloExchange");
+        timer.step("mpi::synchronizeHalos");
 
         //! @brief state-aware field rotation, both legs coupled on the trigger flag
         //!
@@ -408,7 +432,7 @@ public:
         timer.step("EquationOfState");
 
         exchangeFluidHalos_(domain, get<"c11", "c12", "c13", "c22", "c23", "c33", "divv", "c">(d));
-        timer.step("fluidHaloExchange");
+        timer.step("mpi::synchronizeHalos");
 
         computeAVswitches(d, domain.box());
         timer.step("AVswitches");
@@ -418,7 +442,7 @@ public:
             exchangeFluidHalos_(domain, get<"dV11", "dV12", "dV13", "dV22", "dV23", "dV33", "prho", "alpha">(d));
         }
         else { exchangeFluidHalos_(domain, get<"prho", "alpha">(d)); }
-        timer.step("fluidHaloExchange");
+        timer.step("mpi::synchronizeHalos");
 
         if (!iadTrioRequested_)
         {
@@ -528,22 +552,36 @@ public:
         auto  indicesDone   = d.outputFieldIndices;
         auto  namesDone     = d.outputFieldNames;
 
+        using HydroData = std::decay_t<decltype(d)>;
+
         // every ve-pt dump carries ptype: append it to the local output selection iff not already requested
+        int ptypeIdx = int(cstone::getFieldIndex("ptype", HydroData::fieldNames));
+        if (std::find(indicesDone.begin(), indicesDone.end(), ptypeIdx) == indicesDone.end())
         {
-            using HydroData = std::decay_t<decltype(d)>;
-            int ptypeIdx    = int(cstone::getFieldIndex("ptype", HydroData::fieldNames));
-            if (std::find(indicesDone.begin(), indicesDone.end(), ptypeIdx) == indicesDone.end())
-            {
-                indicesDone.push_back(ptypeIdx);
-                namesDone.push_back("ptype");
-            }
+            indicesDone.push_back(ptypeIdx);
+            namesDone.push_back("ptype");
         }
 
-        auto output = [&]()
+        // prho and c are EOS outputs produced in phase 7 (computeEOS over the fluid range), so they are
+        // still valid for the fluid particles here; only the non-fluid slots are stale/NaN and get the 0
+        // placeholder via zeroNonFluidEOS before writing. rho and p are not produced by the SPH step:
+        // when requested, the EOS has to be recomputed here, which needs a valid gradh (the trio
+        // trigger in computeForces keeps it alive in exactly that case).
+        int prhoIdx = int(cstone::getFieldIndex("prho", HydroData::fieldNames));
+        int cIdx    = int(cstone::getFieldIndex("c", HydroData::fieldNames));
+        int rhoIdx  = int(cstone::getFieldIndex("rho", HydroData::fieldNames));
+        int pIdx    = int(cstone::getFieldIndex("p", HydroData::fieldNames));
+
+        auto isOutputField = [&indicesDone](int fieldIdx)
+        { return std::find(indicesDone.begin(), indicesDone.end(), fieldIdx) != indicesDone.end(); };
+
+        auto output = [&](bool deferEosTemporaries)
         {
             for (int i = int(indicesDone.size()) - 1; i >= 0; --i)
             {
                 int fidx = indicesDone[i];
+                // keep prho/c pending until the EOS pass has sanitized them for non-fluid particles
+                if (deferEosTemporaries && (fidx == prhoIdx || fidx == cIdx)) { continue; }
                 if (d.isAllocated(fidx))
                 {
                     int column = std::find(d.outputFieldIndices.begin(), d.outputFieldIndices.end(), fidx) -
@@ -561,41 +599,40 @@ public:
             }
         };
 
-        // first output pass: write everything allocated at the end of computeForces(); the requested
-        // divv/curlv/gradh are permanently allocated and phase-7-written, so they are attached by
-        // the phase-9 restore and written directly here (no recompute pass)
-        output();
+        // first output pass: write everything allocated at the end of computeForces(), except prho/c which
+        // are sanitized by the EOS pass below. The requested divv/curlv/gradh are permanently allocated and
+        // phase-7-written, so they are attached by the phase-9 restore and written directly here (no
+        // recompute pass)
+        output(true);
 
-        // second output pass: write temporary quantities produced by the EOS; computeEOS is
-        // element-wise, so it is safe in the full SFC layout after the restore
-        if (iadTrioRequested_)
+        // second output pass: sanitize (and, where rho/p are requested, recompute) the EOS outputs.
+        // computeEOS is element-wise, so it is safe in the full SFC layout after the restore. Non-fluid
+        // particles have no EOS (kx/xm are fluid-only), so their rho/p/prho/c are overwritten with the 0
+        // placeholder before writing, see zeroNonFluidEOS.
+        bool prhoCOutput = isOutputField(prhoIdx) || isOutputField(cIdx);
+        bool rhoPOutput  = isOutputField(rhoIdx) || isOutputField(pIdx);
+        if (prhoCOutput || rhoPOutput)
         {
-            // gradh is already dependent (requested output, must not be re-acquired: acquireOne
-            // throws on non-unused): release only c11,c12 donors, acquire only rho,p. Releasing
-            // three donors for two acquires would strand c13 released and starve the closing
-            // acquire; in the other branch a literal release(rho,p) would do the same.
+            // two donors for two acquires keeps the closing acquire balanced: c11,c12 are back in use after
+            // the pass, and gradh (needed by the recompute below) stays dependent from the trio trigger
             release(d, "c11", "c12");
             acquire(d, "rho", "p");
-            computeEOS(first, last, d);
-            output();
+            if (rhoPOutput)
+            {
+                // rho/p are not produced by the SPH step; the trio trigger kept gradh dependent in this
+                // case, so computeEOS uses the phase-7 gradh instead of a stale re-acquired cIJ buffer
+                computeEOS(first, last, d);
+            }
+            zeroNonFluidEOS(first, last, d);
+            output(false);
             release(d, "rho", "p");
             acquire(d, "c11", "c12");
         }
-        else
-        {
-            release(d, "c11", "c12", "c13");
-            acquire(d, "rho", "p", "gradh");
-            computeEOS(first, last, d);
-            output();
-            release(d, "rho", "p", "gradh");
-            acquire(d, "c11", "c12", "c13");
-            // c11/c12 keep rho/p values in [first:last] (ve's partial cij recovery dropped):
-            // harmless, nothing consumes cij before the next IAD
-        }
 
         /* The following data is now lost and no longer available in the integration step
-         *  c11, c12, c12: halos invalidated
-         *  prho, c: destroyed
+         *  c11, c12: hold the rho/p scratch (or zeroed non-fluid entries) in [first:last); harmless,
+         *            nothing consumes cij before the next IAD
+         *  prho, c: written sanitized by the second pass above and still allocated
          */
 
         if (!indicesDone.empty() && Base::rank_ == 0)
@@ -656,7 +693,10 @@ private:
         partitionScratch_.resize(bufSize);
 
         //! the head of partitionScratch_ serves as the GPU flags buffer (exclusive scan of the
-        //! non-fluid flags), carved before the gathers
+        //! non-fluid flags), carved before the gathers.
+        //! nFluid is fluidLayoutHost_.back() from step 2, i.e. produced by computeFluidLayout from the same
+        //! device ptype in the same sync, so the exact nFluid-vs-ptype check is debug-only (both in
+        //! primitives_acc.hpp and primitives_gpu.cu) and costs nothing on the per-step path in release builds.
         cstone::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), bufSize, nFluid, cstone::rawPtr(ordering_),
                                 cstone::rawPtr(orderingInv_),
                                 reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
@@ -739,23 +779,44 @@ private:
      * with its mark intact, i.e. as a live mark in a non-owned slot, leaving the halo keys
      * inconsistent with their positions.
      *
+     * The buffer has two halo ranges, the leading [0, startIndex) and the trailing
+     * [endIndex, nParticlesWithHalos). Marks can currently only reach the trailing one: removeKey is the
+     * maximum key, so the SFC sort pushes marked particles to the end, where the removal compaction leaves
+     * them. The leading range is sanitized anyway to keep this function range-complete (defensive, should
+     * the marking or compaction path ever place a mark in front of the owned range).
+     *
      * Recompute the halo keys from the coordinates after zeroing the range: computeSfcKeys skips slots
      * that already hold a removal key, so the mark has to be gone before the recompute. Cost is one
-     * pass over the halo range, and this only runs on removal steps (removalPending_).
+     * pass over both halo ranges, and this only runs on removal steps (removalPending_).
      */
     void clearHaloRemovalMarks_(const DomainType& domain, DataType& simData)
     {
         auto& d = simData.hydro;
 
-        //! buffer index space: the halo slots are [endIndex, nParticlesWithHalos)
-        size_t first = domain.endIndex();
-        size_t last  = domain.nParticlesWithHalos();
-        if (first >= last) { return; }
+        auto sanitizeRange = [&domain, &d](size_t first, size_t last)
+        {
+            if (first >= last) { return; }
 
-        cstone::fill(domain.exec(), cstone::rawPtr(d.keys) + first, cstone::rawPtr(d.keys) + last, KeyType(0));
-        cstone::computeSfcKeys(domain.exec(), cstone::rawPtr(d.x) + first, cstone::rawPtr(d.y) + first,
-                               cstone::rawPtr(d.z) + first, cstone::sfcKindPointer(cstone::rawPtr(d.keys)) + first,
-                               last - first, domain.box());
+            cstone::fill(domain.exec(), cstone::rawPtr(d.keys) + first, cstone::rawPtr(d.keys) + last, KeyType(0));
+            cstone::computeSfcKeys(domain.exec(), cstone::rawPtr(d.x) + first, cstone::rawPtr(d.y) + first,
+                                   cstone::rawPtr(d.z) + first, cstone::sfcKindPointer(cstone::rawPtr(d.keys)) + first,
+                                   last - first, domain.box());
+        };
+
+        //! buffer index space: leading halo [0, startIndex), owned [startIndex, endIndex),
+        //! trailing halo [endIndex, nParticlesWithHalos)
+        sanitizeRange(0, domain.startIndex());
+        sanitizeRange(domain.endIndex(), domain.nParticlesWithHalos());
+
+#ifndef NDEBUG
+        //! @brief both halo ranges must be mark-free now: computeSfcKeys never produces removeKey and skips
+        //! pre-existing marks, so a survivor means one of the ranges above was missed
+        const auto& hostKeys = cstone::toHost(d.keys);
+        auto        numMarks = [&hostKeys](size_t first, size_t last)
+        { return std::count(hostKeys.begin() + first, hostKeys.begin() + last, cstone::removeKey<KeyType>::value); };
+        assert(numMarks(0, domain.startIndex()) == 0);
+        assert(numMarks(domain.endIndex(), domain.nParticlesWithHalos()) == 0);
+#endif
     }
 };
 

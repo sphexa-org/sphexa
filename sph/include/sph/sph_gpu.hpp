@@ -62,6 +62,10 @@ extern void computePolytropicEOS(size_t firstParticle, size_t lastParticle, Tt p
                                  Th* rho, Th* p, const Th* m, const Th* kx, const Th* xm, const Th* gradh, Th* prho,
                                  Tt* temp, Th* c);
 
+template<class Tp, class Th>
+extern void zeroNonFluidEOS(size_t firstParticle, size_t lastParticle, const Tp* ptype, Th* rho, Th* p, Th* prho,
+                            Th* c);
+
 template<class Dataset>
 extern void computeIdealGasEOS_HydroStd(size_t firstParticle, size_t lastParticle, Dataset& d);
 

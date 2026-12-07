@@ -40,7 +40,6 @@
 #ifdef SPH_EXA_PTYPE_GPU_TEST
 #define USE_CUDA
 #include "cstone/cuda/device_vector.h"
-#include "cstone/cuda/errorcheck.cuh"
 #include "cstone/cuda/gpu_config.cuh"
 #include "cstone/cuda/stream_holder.cuh"
 #include "cstone/traversal/groups_gpu.h"
@@ -51,25 +50,9 @@
 #include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/traversal/groups.hpp"
 #include "cstone/tree/cs_util.hpp"
+#include "halo_test_utils.hpp"
 
 using namespace cstone;
-
-/*! @brief peer-consistency: the number of fluid halos sent to each peer matches the number received
- *         (cf. checkPeerConsistency in fluid_halos.cpp) */
-template<class HalosType>
-void checkPeerConsistency(const HalosType& fluidHalos, int rank, int numRanks)
-{
-    std::vector<int> sendCounts(size_t(numRanks) * numRanks, 0);
-    for (int peer = 0; peer < numRanks; ++peer)
-    {
-        sendCounts[size_t(rank) * numRanks + peer] = int(fluidHalos.outgoing()[peer].totalCount());
-    }
-    MPI_Allreduce(MPI_IN_PLACE, sendCounts.data(), int(sendCounts.size()), MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    for (int peer = 0; peer < numRanks; ++peer)
-    {
-        ASSERT_EQ(sendCounts[size_t(peer) * numRanks + rank], int(fluidHalos.incoming()[peer].count()));
-    }
-}
 
 /*! @brief assert that every fluid halo sent by any peer matches the local incoming range, and that
  *         no requests exist in either direction (the zero-fluid-rank shape) */
@@ -420,10 +403,14 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
     EXPECT_EQ(toHost(d_ptype), toHost(d_ptype0));
 
     // no pending CUDA error may survive the zero-fluid-rank work: the old hazard was a non-sticky
-    // pending cudaErrorInvalidConfiguration surfacing at the next unrelated call. Checked
-    // collectively so both ranks report.
-    checkGpuErrors(cudaDeviceSynchronize());
-    cudaError_t localError = cudaGetLastError();
+    // pending cudaErrorInvalidConfiguration surfacing at the next unrelated call. Local errors from
+    // the synchronize and the last-error query are folded into one value, and all ranks take part in
+    // the MPI_MAX reduction so both report. This collective is only reached by all ranks if no earlier
+    // rank-asymmetric ASSERT/EXPECT already aborted one of them; checkGpuErrors/checkErr are avoided
+    // here because they exit() before the collective.
+    cudaError_t localError = cudaDeviceSynchronize();
+    cudaError_t lastError  = cudaGetLastError();
+    if (lastError != cudaSuccess && localError == cudaSuccess) { localError = lastError; }
     int localErrInt = int(localError), globalErrInt = 0;
     MPI_Allreduce(&localErrInt, &globalErrInt, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
     ASSERT_EQ(cudaError_t(globalErrInt), cudaSuccess) << cudaGetErrorString(cudaError_t(globalErrInt));

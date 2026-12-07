@@ -25,17 +25,20 @@ __global__ void groupDivvKernel(float Krho, const LocalIndex* grpStart, const Lo
 
     if (tid < numGroups)
     {
-        float localMax = -INFINITY;
+        float localMax = 0;
 
         LocalIndex segStart = grpStart[tid];
         LocalIndex segEnd   = grpEnd[tid];
 
         for (LocalIndex i = segStart; i < segEnd; ++i)
         {
-            localMax = max(localMax, divv[i]);
+            // accumulate in float on purpose (groupDt is float); cast before fabs so a double divv does not
+            // silently select the integer abs overload or force double math / break the HIP port
+            localMax = max(localMax, fabsf(static_cast<float>(divv[i])));
         }
 
-        groupDt[tid] = min(groupDt[tid], Krho / abs(localMax));
+        // max|divv| over the group; zero divergence yields Krho / 0 = +inf, which leaves groupDt unchanged
+        groupDt[tid] = min(groupDt[tid], Krho / localMax);
     }
 }
 

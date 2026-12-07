@@ -1,6 +1,7 @@
 add_subdirectory(hydro_turb)
 
 set(UNIT_TESTS
+        eos.cpp
         kernels.cpp
         positions.cpp
         std.cpp
@@ -25,7 +26,7 @@ add_custom_command(TARGET ${testname} PRE_BUILD
         COMMAND ${CMAKE_COMMAND} -E create_symlink
         ${PROJECT_SOURCE_DIR}/test/example_data.txt $<TARGET_FILE_DIR:${testname}>/example_data.txt)
 
-set(UNIT_TESTS_GPU timestep.cu)
+set(UNIT_TESTS_GPU eos.cu timestep.cu)
 
 if (CMAKE_SPH_EXA_WITH_HIPHIP_COMPILER)
     set_source_files_properties(${UNIT_TESTS_GPU} PROPERTIES LANGUAGE HIP)

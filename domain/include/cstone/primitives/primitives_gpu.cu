@@ -14,6 +14,7 @@
  */
 
 #include <cassert>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -201,6 +202,17 @@ std::tuple<T, T> minMax(execution::Gpu exec, const T* first, const T* last)
 template std::tuple<double, double> minMax(execution::Gpu, const double*, const double*);
 template std::tuple<float, float> minMax(execution::Gpu, const float*, const float*);
 template std::tuple<unsigned, unsigned> minMax(execution::Gpu, const unsigned*, const unsigned*);
+
+template<class T>
+bool hasNaN(execution::Gpu exec, const T* first, const T* last)
+{
+    if (first == last) { return false; }
+    return thrust::count_if(
+               thrustExecPolicy(exec), first, last, [] HOST_DEVICE_FUN(const T value) { return std::isnan(value); }) > 0;
+}
+
+template bool hasNaN(execution::Gpu, const double*, const double*);
+template bool hasNaN(execution::Gpu, const float*, const float*);
 
 using thrust::get;
 
@@ -462,9 +474,15 @@ __global__ void stablePartitionKernel(const uint8_t* ptype,
     LocalIndex tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < n)
     {
-        LocalIndex dest  = (ptype[tid] == 0) ? tid - nonFluidScan[tid] : nFluid + nonFluidScan[tid];
-        ordering[dest]   = tid;
-        orderingInv[tid] = dest;
+        LocalIndex dest = (ptype[tid] == 0) ? tid - nonFluidScan[tid] : nFluid + nonFluidScan[tid];
+        // nFluid is only checked for nFluid <= n on the host (the exact count is debug-only). If an
+        // inconsistent nFluid still produces an out-of-range destination, drop the write instead of
+        // corrupting memory; callers must pass the exact fluid count for a valid permutation.
+        if (dest < n)
+        {
+            ordering[dest]   = tid;
+            orderingInv[tid] = dest;
+        }
     }
 }
 
@@ -476,12 +494,50 @@ void stablePartition(execution::Gpu exec,
                      LocalIndex* orderingInv,
                      unsigned* workspace)
 {
+    // LocalIndex is unsigned, therefore a negative nFluid arrives as a huge value and is caught here as well.
+    // This host-side check only rejects nFluid > n; without a device-to-host reduction it cannot verify that
+    // nFluid matches the number of fluid elements in ptype, which is what the debug-only check below does.
+    // Callers must therefore pass the exact fluid count, as produced by computeFluidLayout from the same ptype.
+    // The kernel additionally drops out-of-range destinations, so an inconsistent nFluid cannot corrupt memory
+    // in release builds, but it cannot produce a valid partition either.
+    if (nFluid > n) { throw std::runtime_error("stablePartition: nFluid not in [0, n]\n"); }
+
+    //! @brief n == 0 is a well-defined no-op: there is nothing to partition and callers legitimately pass null
+    //! buffers here (e.g. the raw pointers of empty device vectors)
+    if (n == 0) { return; }
+
+    if (ptype == nullptr || ordering == nullptr || orderingInv == nullptr || workspace == nullptr)
+    {
+        throw std::runtime_error("stablePartition: null buffer argument\n");
+    }
+
     int numThreads = 256;
     int numBlocks  = iceil(n, numThreads);
-    if (numBlocks == 0) { return; }
 
     nonFluidFlagsKernel<<<numBlocks, numThreads, 0, exec>>>(ptype, n, workspace);
     exclusiveScan(exec, workspace, workspace + n, workspace, unsigned(0));
+
+#ifndef NDEBUG
+    /* Debug-only check of nFluid against the true non-fluid count in [0:n). With an exclusive scan,
+     * workspace[n-1] counts the non-fluid elements before the last element, so
+     * nonFluidTotal = workspace[n-1] + (ptype[n-1] != 0). The two small device-to-host copies (4 bytes + 1 byte)
+     * plus the stream sync needed to read them back drain the pipeline, which is why this is not in release.
+     */
+    {
+        unsigned lastNonFluidScan;
+        uint8_t  lastPtype;
+        memcpyD2HAsync(exec, workspace + n - 1, 1, &lastNonFluidScan);
+        memcpyD2HAsync(exec, ptype + n - 1, 1, &lastPtype);
+        syncGpu(exec);
+
+        LocalIndex nonFluidTotal = LocalIndex(lastNonFluidScan) + (lastPtype != 0);
+        if (nFluid != n - nonFluidTotal)
+        {
+            throw std::runtime_error("stablePartition: nFluid inconsistent with ptype\n");
+        }
+    }
+#endif
+
     stablePartitionKernel<<<numBlocks, numThreads, 0, exec>>>(ptype, n, nFluid, workspace, ordering, orderingInv);
 }
 

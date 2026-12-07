@@ -35,6 +35,7 @@
 #include "cstone/halos/halos.hpp"
 #include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/tree/cs_util.hpp"
+#include "halo_test_utils.hpp"
 
 using namespace cstone;
 
@@ -111,22 +112,6 @@ void checkAgainstGlobal(const std::vector<T>& x,
         EXPECT_EQ(ptype[i], ptypeGlobal[j]) << "buffer slot " << i << " (x = " << x[i] << ")";
         EXPECT_EQ(m[i], mGlobal[j]) << "buffer slot " << i << " (x = " << x[i] << ")";
         if (ptype[i] == 0) { EXPECT_EQ(vx[i], vxGlobal[j]) << "buffer slot " << i << " (x = " << x[i] << ")"; }
-    }
-}
-
-//! @brief peer-consistency: the number of fluid halos sent to each peer matches the number received
-template<class HalosType>
-void checkPeerConsistency(const HalosType& fluidHalos, int rank, int numRanks)
-{
-    std::vector<int> sendCounts(size_t(numRanks) * numRanks, 0);
-    for (int peer = 0; peer < numRanks; ++peer)
-    {
-        sendCounts[size_t(rank) * numRanks + peer] = int(fluidHalos.outgoing()[peer].totalCount());
-    }
-    MPI_Allreduce(MPI_IN_PLACE, sendCounts.data(), int(sendCounts.size()), MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-    for (int peer = 0; peer < numRanks; ++peer)
-    {
-        ASSERT_EQ(sendCounts[size_t(peer) * numRanks + rank], int(fluidHalos.incoming()[peer].count()));
     }
 }
 

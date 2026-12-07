@@ -46,7 +46,8 @@ inline constexpr std::array idTagFsStrings = {"id_selection_spheres", "id_select
                                               "id_selection_list", "id_selection_list_group_ids"};
 
 //! @brief the InitSettings key of the per-init non-fluid fraction option, written as a file attribute so
-//! it travels with the IC into dumps and is re-applied automatically on restart
+//! it travels with the IC into dumps; a restart uses it to detect a changed fraction request
+//! (see applyNonFluidFraction), it is not re-applied automatically
 inline constexpr const char* nonFluidFracKey = "nonfluid_frac";
 
 //! @brief write @p InitSettings as file attributes of a new file @p path

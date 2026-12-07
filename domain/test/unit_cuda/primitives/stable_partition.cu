@@ -11,6 +11,7 @@
  */
 
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -71,6 +72,24 @@ void checkGpuPartition(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
     checkGpuGather(exec, ptype, ordering, nFluid);
 }
 
+//! @brief an invalid nFluid (out of [0, n]) must throw instead of writing out of bounds
+void expectGpuPartitionThrows(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
+{
+    StreamHolder stream;
+    auto exec = stream.exec();
+
+    LocalIndex n                        = LocalIndex(ptype.size());
+    DeviceVector<uint8_t> d_ptype       = ptype;
+    DeviceVector<LocalIndex> d_ordering = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<LocalIndex> d_orderInv = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<unsigned> d_workspace  = std::vector<unsigned>(n, 0u);
+
+    EXPECT_THROW(
+        stablePartition(exec, rawPtr(d_ptype), n, nFluid, rawPtr(d_ordering), rawPtr(d_orderInv), rawPtr(d_workspace)),
+        std::runtime_error);
+    syncGpu(exec); // make sure no failed launch is left pending for the test teardown
+}
+
 } // namespace
 
 TEST(StablePartitionGpu, edgeCases)
@@ -85,13 +104,62 @@ TEST(StablePartitionGpu, randomized)
 {
     std::mt19937 gen(42);
 
-    for (int rep = 0; rep < 20; ++rep)
+    // n grows up to 1024, i.e. up to four 256-thread blocks: exercises the multi-block launch path
+    for (int rep = 0; rep < 32; ++rep)
     {
-        LocalIndex n = LocalIndex(1 + rep * 11);
+        LocalIndex n = LocalIndex(1 + rep * 33);
         std::vector<uint8_t> ptype;
         LocalIndex nFluid = randomFlags(gen, n, ptype);
         checkGpuPartition(ptype, nFluid);
     }
+}
+
+//! @brief sizes around the 256-thread block size: the last (possibly partial) block must neither be
+//!        skipped nor write past n, for split points on either side of the block boundary
+TEST(StablePartitionGpu, blockBoundaries)
+{
+    for (LocalIndex n : {255, 256, 257, 1024})
+    {
+        unsigned seed = unsigned(n); // deterministic seed per size
+        std::mt19937 gen(seed);
+        std::vector<uint8_t> ptype;
+        LocalIndex nFluid = randomFlags(gen, n, ptype);
+        checkGpuPartition(ptype, nFluid);
+
+        checkGpuPartition(std::vector<uint8_t>(n, 0), n); // all fluid
+
+        std::vector<uint8_t> lastFluid(n, 1); // single fluid element in the final block
+        lastFluid.back() = 0;
+        checkGpuPartition(lastFluid, 1);
+    }
+}
+
+TEST(StablePartitionGpu, invalidFluidCountThrows)
+{
+    expectGpuPartitionThrows({0, 1}, LocalIndex(-1)); // negative nFluid, wraps to a value > n
+    expectGpuPartitionThrows({0, 1}, 3);              // nFluid > n
+    expectGpuPartitionThrows({}, 1);                  // n == 0, nFluid > n
+}
+
+#ifndef NDEBUG
+//! @brief the nFluid-vs-ptype consistency check is only compiled in debug builds
+TEST(StablePartitionGpu, inconsistentFluidCountThrows)
+{
+    expectGpuPartitionThrows({0, 1, 0, 1}, 1); // nFluid too small, true fluid count is 2
+    expectGpuPartitionThrows({0, 1, 0, 1}, 3); // nFluid too large, would write beyond n
+    expectGpuPartitionThrows({1, 2, 3}, 1);    // all non-fluid, nFluid too large
+    expectGpuPartitionThrows({0, 0, 0}, 2);    // all fluid, nFluid too small
+}
+#endif
+
+//! @brief n == 0 is a no-op and accepts null buffers: empty DeviceVectors hand out null pointers, so an
+//!        empty rank must not throw in the per-step partition
+TEST(StablePartitionGpu, zeroLengthIsNoOp)
+{
+    StreamHolder stream;
+    auto exec = stream.exec();
+
+    EXPECT_NO_THROW(stablePartition(exec, nullptr, 0, 0, nullptr, nullptr, nullptr));
 }
 
 TEST(FluidLayoutGpu, bruteForce)

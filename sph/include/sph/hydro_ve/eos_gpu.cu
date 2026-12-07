@@ -158,5 +158,37 @@ COMPUTE_POLYTROPIC_EOS(double, double);
 COMPUTE_POLYTROPIC_EOS(float, double);
 COMPUTE_POLYTROPIC_EOS(float, float);
 
+template<class Tp, class Th>
+__global__ void cudaZeroNonFluidEOS(size_t first, size_t last, const Tp* ptype, Th* rho, Th* p, Th* prho, Th* c)
+{
+    unsigned i = first + blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= last) return;
+
+    // non-fluid particles have no thermodynamic state, 0 is a placeholder
+    if (ptype[i] != 0)
+    {
+        rho[i]  = 0;
+        p[i]    = 0;
+        prho[i] = 0;
+        c[i]    = 0;
+    }
+}
+
+template<class Tp, class Th>
+void zeroNonFluidEOS(size_t first, size_t last, const Tp* ptype, Th* rho, Th* p, Th* prho, Th* c)
+{
+    if (first == last) { return; }
+    unsigned numThreads = 256;
+    unsigned numBlocks  = cstone::iceil(last - first, numThreads);
+    cudaZeroNonFluidEOS<<<numBlocks, numThreads>>>(first, last, ptype, rho, p, prho, c);
+    checkGpuErrors(cudaDeviceSynchronize());
+}
+
+#define ZERO_NON_FLUID_EOS(Th, Tp)                                                                                     \
+    template void zeroNonFluidEOS(size_t first, size_t last, const Tp* ptype, Th* rho, Th* p, Th* prho, Th* c)
+
+ZERO_NON_FLUID_EOS(double, uint8_t);
+ZERO_NON_FLUID_EOS(float, uint8_t);
+
 } // namespace gpu
 } // namespace sph

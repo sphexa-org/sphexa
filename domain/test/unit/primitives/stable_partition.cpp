@@ -11,6 +11,7 @@
  */
 
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -105,6 +106,40 @@ TEST(StablePartition, randomized)
         checkGather(ptype, ordering, nFluid);
     }
 }
+
+namespace
+{
+
+void expectCpuPartitionThrows(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
+{
+    execution::Cpu exec;
+    std::vector<unsigned> workspace(ptype.size() + 1);
+    std::vector<LocalIndex> ordering(ptype.size(), LocalIndex(-1)), orderingInv(ptype.size(), LocalIndex(-1));
+    EXPECT_THROW(stablePartition(exec, ptype.data(), LocalIndex(ptype.size()), nFluid, ordering.data(),
+                                 orderingInv.data(), workspace.data()),
+                 std::runtime_error);
+}
+
+} // namespace
+
+//! @brief the cheap range check is release-active on CPU and GPU alike
+TEST(StablePartition, invalidFluidCountThrows)
+{
+    expectCpuPartitionThrows({0, 1}, LocalIndex(-1)); // negative nFluid, wraps to a value > n
+    expectCpuPartitionThrows({0, 1}, 3);              // nFluid > n
+    expectCpuPartitionThrows({}, 1);                  // n == 0, nFluid > n
+}
+
+#ifndef NDEBUG
+//! @brief the exact nFluid-vs-ptype consistency check matches the GPU path: debug-only
+TEST(StablePartition, inconsistentFluidCountThrows)
+{
+    expectCpuPartitionThrows({0, 1, 0, 1}, 1); // nFluid too small, true fluid count is 2
+    expectCpuPartitionThrows({0, 1, 0, 1}, 3); // nFluid too large, would write beyond n
+    expectCpuPartitionThrows({1, 2, 3}, 1);    // all non-fluid, nFluid too large
+    expectCpuPartitionThrows({0, 0, 0}, 2);    // all fluid, nFluid too small
+}
+#endif
 
 namespace
 {

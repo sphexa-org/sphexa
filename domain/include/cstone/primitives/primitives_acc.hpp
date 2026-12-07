@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cassert>
 #include <span>
+#include <stdexcept>
 
 #include "cstone/execution.hpp"
 #include "cstone/primitives/primitives_gpu.h"
@@ -126,17 +127,37 @@ inline void stablePartition(execution::Cpu,
                             LocalIndex* orderingInv,
                             unsigned* /*workspace*/)
 {
+    // LocalIndex is unsigned, so a negative nFluid arrives as a huge value and is rejected here as well.
+    // The cheap host-side checks (range, pointers) are release-active on both CPU and GPU; the exact
+    // nFluid-vs-ptype count is debug-only on both (the GPU needs a device-to-host reduction for it).
+    if (nFluid > n) { throw std::runtime_error("stablePartition: nFluid not in [0, n]\n"); }
+
+    // n == 0 is a well-defined no-op: callers legitimately pass null buffers for empty device vectors
+    if (n == 0) { return; }
+
+    if (ptype == nullptr || ordering == nullptr || orderingInv == nullptr)
+    {
+        throw std::runtime_error("stablePartition: null buffer argument\n");
+    }
+
+#ifndef NDEBUG
+    if (nFluid != LocalIndex(std::count(ptype, ptype + n, uint8_t(0))))
+    {
+        throw std::runtime_error("stablePartition: nFluid inconsistent with ptype\n");
+    }
+#endif
+
     LocalIndex fluidCount = 0, nonFluidCount = 0;
     for (LocalIndex i = 0; i < n; ++i)
     {
-        if (ptype[i] == 0) { ordering[fluidCount++] = i; }
-        else { ordering[nFluid + nonFluidCount++] = i; }
-    }
-    assert(fluidCount == nFluid);
-
-    for (LocalIndex j = 0; j < n; ++j)
-    {
-        orderingInv[ordering[j]] = j;
+        LocalIndex dest = (ptype[i] == 0) ? fluidCount++ : nFluid + nonFluidCount++;
+        // Mirror the GPU kernel: with an inconsistent nFluid in a release build, drop out-of-range
+        // destinations instead of corrupting memory. Callers must pass the exact fluid count.
+        if (dest < n)
+        {
+            ordering[dest]   = i;
+            orderingInv[i]   = dest;
+        }
     }
 }
 
