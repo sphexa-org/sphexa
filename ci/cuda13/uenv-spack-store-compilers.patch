@@ -1,0 +1,105 @@
+diff --git a/uenv-spack b/uenv-spack
+index 9db2042..580930e 100755
+--- a/uenv-spack
++++ b/uenv-spack
+@@ -202,6 +202,57 @@ def read_compiler_config(config_path, recipe_version: int):
+                     compilers[c] = spec.split()[0]
+     return compilers
+ 
++# Discover the compilers that are installed in the uenv store.
++# Version 3 recipes (Stackinator 7, Spack >= 1.2) do not declare compilers in
++# the generated spack configuration, so scan the module tree and the store for
++# packages that have a known compiler name, e.g.
++#   modules/gcc/16.2.0
++#   /user-environment/linux-neoverse_v2/gcc-16.2.0-<hash>
++#
++# Returns a tuple (compilers, externals):
++#  - compilers: a dictionary {name: name@version}, the latest version wins
++#  - externals: a list of (name, name@version, prefix) for all found versions
++def find_store_compilers(config_path):
++    compilers = {}
++    externals = []
++
++    mount = pathlib.Path(os.path.realpath(config_path + "/..")).resolve()
++    modules_path = mount / "modules"
++    if not modules_path.is_dir():
++        return compilers, externals
++
++    for name in known_compilers:
++        pkg_modules = modules_path / name
++        if not pkg_modules.is_dir():
++            continue
++
++        versions = []
++        for module_file in pkg_modules.iterdir():
++            version = module_file.name
++            if version.endswith(".lua"):
++                version = version[:-4]
++            # skip non-version files, e.g. index.txt
++            if not re.match(r"^\d", version):
++                continue
++            versions.append(version)
++
++        for version in sorted(versions):
++            # find the install prefix of this version in the store
++            prefix = None
++            for pattern in (f"*/{name}-{version}-*", f"*/{name}-{version}"):
++                matches = [p for p in mount.glob(pattern) if p.is_dir()]
++                if matches:
++                    prefix = str(matches[0])
++                    break
++            if prefix is None:
++                continue
++
++            spec = f"{name}@{version}"
++            compilers[name] = spec
++            externals.append((name, spec, prefix))
++
++    return compilers, externals
++
+ if __name__ == "__main__":
+     # parse CLI arguments
+     parser = get_arg_parser()
+@@ -228,6 +279,14 @@ if __name__ == "__main__":
+ 
+     # get the list of compilers
+     config["compilers"] = read_compiler_config(config["config-path"], recipe_version)
++
++    # version 3 recipes (Stackinator 7) do not declare compilers in the spack
++    # config provided by the uenv: fall back to scanning the module tree and
++    # the store for installed compilers.
++    store_externals: list[tuple[str, str, str]] = []
++    if not config["compilers"]:
++        config["compilers"], store_externals = find_store_compilers(config["config-path"])
++
+     if args.compiler not in config["compilers"]:
+         error(f"the requested compiler '{args.compiler}' is not one of {list(config['compilers'].keys())}")
+     config["compiler"] = config['compilers'][args.compiler]
+@@ -347,6 +406,27 @@ if __name__ == "__main__":
+     except OSError as err:
+         error(f"unable to create spack config path {system_config_path}: {err}")
+ 
++    # if the compilers were discovered in the uenv store, declare them as
++    # externals in the copied system config so that downstream spack reuses
++    # the compilers provided by the uenv instead of building new ones
++    if store_externals:
++        packages_file = system_config_path / "packages.yaml"
++        raw = {}
++        if packages_file.exists():
++            with packages_file.open("r") as fid:
++                raw = yaml.load(fid, Loader=yaml.Loader) or {}
++        packages = raw.setdefault("packages", {})
++        for name, spec, install_prefix in store_externals:
++            entry = packages.setdefault(name, {})
++            entry["buildable"] = False
++            externals = entry.setdefault("externals", [])
++            external = {"spec": spec, "prefix": install_prefix}
++            if external not in externals:
++                externals.append(external)
++        echo(f"declaring store compilers as externals in {packages_file}")
++        with packages_file.open("w") as fid:
++            yaml.dump(raw, fid, default_flow_style=False, sort_keys=True)
++
+     user_config_path = config_path / "user"
+     os.makedirs(user_config_path)
+     echo(f"mkdir {user_config_path}")
