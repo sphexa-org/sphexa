@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -75,14 +77,14 @@ size_t determineNumModes(T Lx, T Ly, T Lz, T stirMin, T stirMax, size_t ndim)
  * @tparam       T           float or double
  * @param[inout] d           the turbulence dataset
  * @param[in]    Lx, Ly, Lz  box lengths
- * @param[in]    stirMax     largest stirring wave number
  * @param[in]    stirMin     smallest stirring wave number
+ * @param[in]    stirMax     largest stirring wave number
  * @param[in]    ndim        number of dimensions
  * @param[in]    spectForm   0 for band, 1 for parabolic spectrum
  * @param[in]    verbose     whether to print some diagnostics
  */
 template<class Dataset, class T>
-void createStirringModesSpectForm1(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T stirMin, size_t ndim, size_t spectForm,
+void createStirringModesSpectForm1(Dataset& d, T Lx, T Ly, T Lz, T stirMin, T stirMax, size_t ndim, size_t spectForm,
                                    bool verbose)
 {
     const T twopi = 2.0 * M_PI;
@@ -164,6 +166,10 @@ void createStirringModesSpectForm1(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T st
         }         // iky
     }             // ikx
 
+    // the caller has to size the arrays to exactly determineNumModes(), guard against drift
+    // between the counting and the generation loops
+    assert(modeIndex == d.amplitudes.size());
+
     d.numModes = modeIndex;
     if (verbose) std::cout << "Total Number of Stirring Modes: " << d.numModes << std::endl;
 }
@@ -179,15 +185,15 @@ void createStirringModesSpectForm1(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T st
  * @tparam       T           float or double
  * @param[inout] d           the turbulence dataset
  * @param[in]    Lx, Ly, Lz  box lengths
- * @param[in]    stirMax     largest stirring wave number
  * @param[in]    stirMin     smallest stirring wave number
+ * @param[in]    stirMax     largest stirring wave number
  * @param[in]    ndim        number of dimensions
  * @param[in]    powerLawExp power law exponent of the spectrum
  * @param[in]    anglesExp   exponent for the number of angles per k shell
  * @param[in]    verbose     whether to print some diagnostics
  */
 template<class Dataset, class T>
-void createStirringModesSpectForm2(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T stirMin, size_t ndim, T powerLawExp,
+void createStirringModesSpectForm2(Dataset& d, T Lx, T Ly, T Lz, T stirMin, T stirMax, size_t ndim, T powerLawExp,
                                    T anglesExp, bool verbose)
 {
     const T twopi = 2.0 * M_PI;
@@ -205,7 +211,7 @@ void createStirringModesSpectForm2(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T st
     size_t modeIndex = 0;
     for (int ik = ikmin; ik <= ikmax; ik++)
     {
-        int nang = std::pow(2, ndim) * ceil(std::pow(ik, anglesExp));
+        int nang = std::pow(2, ndim) * std::ceil(std::pow(ik, anglesExp));
         if (verbose) std::cout << "ik = " << ik << " , number of angles = " << nang << std::endl;
 
         for (int iang = 1; iang <= nang; iang++)
@@ -272,8 +278,8 @@ void createStirringModesSpectForm2(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T st
  * @tparam       T           float or double
  * @param[inout] d           the turbulence dataset
  * @param[in]    Lx, Ly, Lz  box lengths
- * @param[in]    stirMax     largest stirring wave number
  * @param[in]    stirMin     smallest stirring wave number
+ * @param[in]    stirMax     largest stirring wave number
  * @param[in]    ndim        number of dimensions
  * @param[in]    spectForm   0 band, 1 parabola, 2 power law
  * @param[in]    powerLawExp power law exponent of the spectrum (spectform 2)
@@ -281,14 +287,14 @@ void createStirringModesSpectForm2(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T st
  * @param[in]    verbose     whether to print some diagnostics
  */
 template<class Dataset, class T>
-void createStirringModes(Dataset& d, T Lx, T Ly, T Lz, T stirMax, T stirMin, size_t ndim, size_t spectForm,
+void createStirringModes(Dataset& d, T Lx, T Ly, T Lz, T stirMin, T stirMax, size_t ndim, size_t spectForm,
                          T powerLawExp, T anglesExp, bool verbose)
 {
     if (spectForm == 2)
     {
-        createStirringModesSpectForm2(d, Lx, Ly, Lz, stirMax, stirMin, ndim, powerLawExp, anglesExp, verbose);
+        createStirringModesSpectForm2(d, Lx, Ly, Lz, stirMin, stirMax, ndim, powerLawExp, anglesExp, verbose);
     }
-    else { createStirringModesSpectForm1(d, Lx, Ly, Lz, stirMax, stirMin, ndim, spectForm, verbose); }
+    else { createStirringModesSpectForm1(d, Lx, Ly, Lz, stirMin, stirMax, ndim, spectForm, verbose); }
 }
 
 } // namespace sph

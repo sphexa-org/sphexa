@@ -181,7 +181,7 @@ private:
             resize(numModes);
         }
 
-        createStirringModes(*this, Lbox, Lbox, Lbox, stirMax, stirMin, numDim, stSpectForm, powerLawExp, anglesExp,
+        createStirringModes(*this, Lbox, Lbox, Lbox, stirMin, stirMax, numDim, stSpectForm, powerLawExp, anglesExp,
                             verbose);
 
         // for spectForm 2, trim the arrays down to the number of modes actually generated
