@@ -169,8 +169,7 @@ public:
         size_t first = domain.startIndex();
         size_t last  = domain.endIndex();
 
-        computeGroups(first, last, d, domain.box(), groups_);
-        timer.step("computeGroups");
+        setGroupsAllActive(first, last, groups_);
         updateSmoothingLengthIterative(groups_.view(), d, domain.box());
         timer.step("updateSmoothingLengthIterative");
         findNeighborsSfc(groups_.view(), d, domain.box());
@@ -196,10 +195,9 @@ public:
 
         if (d.g != 0.0)
         {
-            auto groups = Base::mHolder_.computeSpatialGroups(d, domain);
             Base::mHolder_.upsweep(d, domain);
             timer.step("Upsweep");
-            Base::mHolder_.traverse(groups, d, domain);
+            Base::mHolder_.traverse(d, domain);
             timer.step("Gravity");
         }
     }
