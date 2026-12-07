@@ -206,7 +206,7 @@ protected:
         std::size_t n = x_.size();
         for (std::size_t i = 0; i < n; ++i)
         {
-            std::size_t j = i > hOffset ? i - hOffset : std::min(n, i + hOffset);
+            std::size_t j = i > hOffset ? i - hOffset : std::min(n - 1, i + hOffset);
 
             Vec3<T> pi{x_[i], y_[i], z_[i]};
             Vec3<T> pj{x_[j], y_[j], z_[j]};
