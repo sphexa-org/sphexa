@@ -118,7 +118,8 @@ public:
         s >> gen;
     }
 
-private:
+public:
+    //! @brief resize all mode arrays (modes, amplitudes, phases) to hold numModes_ stirring modes
     void resize(size_t numModes_)
     {
         modes.resize(numDim * numModes_);
@@ -128,6 +129,8 @@ private:
         phasesReal.resize(numDim * numModes_);
         phasesImag.resize(numDim * numModes_);
     }
+
+private:
 
     void uploadModes()
     {
@@ -167,12 +170,22 @@ private:
         solWeightNorm = std::sqrt(3.0) * std::sqrt(3.0 / T(numDim)) /
                         std::sqrt(1.0 - 2.0 * solWeight + T(numDim) * solWeight * solWeight);
 
-        amplitudes.resize(stMaxModes);
-        modes.resize(stMaxModes * numDim);
+        if (stSpectForm == 2)
+        {
+            // the number of modes resulting from the power law spectrum is only known after
+            // generation, so size all arrays to the maximum number of modes first
+            resize(stMaxModes);
+        }
+        else
+        {
+            numModes = determineNumModes(Lbox, Lbox, Lbox, stirMin, stirMax, numDim);
+            resize(numModes);
+        }
 
-        createStirringModes(*this, Lbox, Lbox, Lbox, stMaxModes, stirMax, stirMin, numDim, stSpectForm, powerLawExp,
-                            anglesExp, verbose);
+        createStirringModes(*this, Lbox, Lbox, Lbox, stirMax, stirMin, numDim, stSpectForm, powerLawExp, anglesExp,
+                            verbose);
 
+        // for spectForm 2, trim the arrays down to the number of modes actually generated
         resize(numModes);
         uploadModes();
 

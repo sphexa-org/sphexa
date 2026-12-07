@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 
 #include "sph/hydro_turb/create_modes.hpp"
+#include "sph/hydro_turb/turbulence_data.hpp"
 
 std::map<std::string, double> TurbulenceConstants()
 {
@@ -24,15 +25,15 @@ TEST(Turbulence, spectForm1_unifdimensions)
     T      Lz          = 1.0;
     T      stirMax     = 3.000000000000000 * twopi / Lx;
     T      stirMin     = (1.0) * twopi / Lx;
-    size_t st_maxmodes = 100000;
     size_t ndim        = 3;
     int    numModes    = 0;
-    // T      modes[st_maxmodes];
-    // T      amplitudes[st_maxmodes];
     bool verbose = true;
 
     sph::TurbulenceData<T, cstone::execution::Cpu> turbulenceData(TurbulenceConstants(), verbose);
-    sph::createStirringModes(turbulenceData, Lx, Ly, Lz, st_maxmodes, stirMax, stirMin, ndim, 1, 0.0, 0.0, verbose);
+
+    // resize all mode arrays to the number of modes resulting from the box dimensions above
+    turbulenceData.resize(sph::determineNumModes(Lx, Ly, Lz, stirMin, stirMax, ndim));
+    sph::createStirringModes(turbulenceData, Lx, Ly, Lz, stirMax, stirMin, ndim, 1, 0.0, 0.0, verbose);
 
     numModes         = turbulenceData.numModes;
     auto& modes      = turbulenceData.modes;
@@ -67,15 +68,15 @@ TEST(Turbulence, spectForm1_nonunifdimensions)
     T       Lz          = 1.5;
     T       stirMax     = 3.000000000000001 * twopi / Lx;
     T       stirMin     = (0.999999999999999) * twopi / Lx;
-    size_t  st_maxmodes = 100000;
     size_t  ndim        = 3;
     int     numModes    = 0;
-    // T modes[st_maxmodes];
-    // T amplitudes[st_maxmodes];
     bool verbose = true;
 
     sph::TurbulenceData<T, cstone::execution::Cpu> turbulenceData(TurbulenceConstants(), verbose);
-    sph::createStirringModes(turbulenceData, Lx, Ly, Lz, st_maxmodes, stirMax, stirMin, ndim, 1, 0.0, 0.0, verbose);
+
+    // resize all mode arrays to the number of modes resulting from the box dimensions above
+    turbulenceData.resize(sph::determineNumModes(Lx, Ly, Lz, stirMin, stirMax, ndim));
+    sph::createStirringModes(turbulenceData, Lx, Ly, Lz, stirMax, stirMin, ndim, 1, 0.0, 0.0, verbose);
 
     numModes         = turbulenceData.numModes;
     auto& modes      = turbulenceData.modes;
