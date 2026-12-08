@@ -368,9 +368,9 @@ public:
         //!
         //! The pipeline runs unconditionally, on ranks without owned fluid too (a rank owning zero
         //! fluid can still have nFluid > 0: nFluid counts halo fluid). Every callee accepts the
-        //! empty range / zero group count: computeGroups over [fluidFirst:fluidLast) with
-        //! fluidFirst == fluidLast realizes the well-defined empty state itself (CPU: a single empty
-        //! group; GPU: numGroups = 0 with firstBody == lastBody), which also keeps integrate's
+        //! empty range / zero group count: setGroupsAllActive over [fluidFirst:fluidLast) with
+        //! fluidFirst == fluidLast realizes the well-defined empty state itself (numGroups == 0 with
+        //! firstBody == lastBody on CPU and GPU), which also keeps integrate's
         //! unconditional updateSmoothingLength(groups_.view()) well-defined; the empty groups make
         //! findNeighborsSfc build an empty neighborhood (the clustered GPU builder early-returns on
         //! groups.firstBody == groups.lastBody regardless of totalBodies), on which the subsequent
@@ -388,8 +388,8 @@ public:
         //! rank receives real halo fluid (its incoming ranges cover the interface) but sends
         //! nothing (no peer requests fluid from a rank that owns none) and never reads the
         //! incoming data (no owned fluid consumes halo inputs).
-        computeGroups(fluidFirst, fluidLast, d, domain.box(), groups_);
-        timer.step("computeGroups");
+        setGroupsAllActive(fluidFirst, fluidLast, groups_);
+        timer.step("setGroupsAllActive");
 
         updateSmoothingLengthIterative(groups_.view(), d, domain.box());
         timer.step("updateSmoothingLengthIterative");
@@ -482,11 +482,10 @@ public:
 
         if (d.g != 0.0)
         {
-            auto groups = mHolder_.computeSpatialGroups(d, domain);
             mHolder_.upsweep(d, domain);
             timer.step("Upsweep");
             pmReader.step();
-            mHolder_.traverse(groups, d, domain);
+            mHolder_.traverse(d, domain);
             timer.step("Gravity");
             pmReader.step();
 
@@ -518,7 +517,7 @@ public:
         //! update is masked per particle to the fluid class. No data dependency with the h update
         //! in step 3 (the drift uses h only for the FBC correction) — but the layouts differ, so
         //! the h update must not be reordered before the drift.
-        computeGroups(first, last, d, domain.box(), driftGroups_);
+        setGroupsAllActive(first, last, driftGroups_);
         computePositions(driftGroups_.view(), d, domain.box(), d.minDt, {float(d.minDt_m1)}, nullptr,
                          cstone::rawPtr(d.ptype));
         timer.step("UpdateQuantities");

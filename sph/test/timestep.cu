@@ -29,32 +29,36 @@ using namespace sph;
 
 TEST(TimestepGpu, Divv)
 {
-    using T                                  = double;
-    thrust::device_vector<LocalIndex> groups = std::vector<int>{10, 20, 40};
-    GroupView                         grpView{10, 40, 2, rawPtr(groups), rawPtr(groups) + 1};
+    using T = double;
+    // two consecutive groups of GroupView::groupSize particles: [0,64) and [64,128)
+    sph::GroupView grpView{.firstBody = 0, .lastBody = 128};
 
-    thrust::device_vector<T> divv(40);
+    thrust::device_vector<T> divv(128);
     thrust::sequence(divv.begin(), divv.end(), 100);
-    thrust::device_vector<float> groupDt(groups.size() - 1, 1e10f);
+    thrust::device_vector<float> groupDt(grpView.numGroups(), 1e10f);
 
     float Krho = 0.2;
     groupDivvTimestepGpu(Krho, grpView, rawPtr(divv), rawPtr(groupDt));
 
     thrust::host_vector<float> probe = groupDt;
 
-    EXPECT_NEAR(probe[0], Krho / 119, 1e-10);
-    EXPECT_NEAR(probe[1], Krho / 139, 1e-10);
+    EXPECT_NEAR(probe[0], Krho / 163, 1e-10);
+    EXPECT_NEAR(probe[1], Krho / 227, 1e-10);
 }
 
 //! @brief per-group kernel must reduce max|divv| within each group; a signed max underestimates the bound
 TEST(TimestepGpu, DivvMixedSign)
 {
-    using T                                  = double;
-    thrust::device_vector<LocalIndex> groups = std::vector<int>{0, 2, 4};
-    GroupView                         grpView{0, 4, 2, rawPtr(groups), rawPtr(groups) + 1};
+    using T = double;
+    // two fixed groups of GroupView::groupSize particles: [0,64) and [64,128)
+    sph::GroupView grpView{.firstBody = 0, .lastBody = 2 * sph::GroupView::groupSize};
 
-    thrust::device_vector<T>     divv    = std::vector<T>{100, -119, -100, -101};
-    thrust::device_vector<float> groupDt(2, 1e10f);
+    thrust::device_vector<T> divv(2 * sph::GroupView::groupSize, T{0});
+    divv[0]  = 100;
+    divv[1]  = -119;
+    divv[64] = -100;
+    divv[65] = -101;
+    thrust::device_vector<float> groupDt(grpView.numGroups(), 1e10f);
 
     float Krho = 0.2;
     groupDivvTimestepGpu(Krho, grpView, rawPtr(divv), rawPtr(groupDt));
@@ -68,12 +72,12 @@ TEST(TimestepGpu, DivvMixedSign)
 //! @brief a group with zero divergence imposes no rho constraint and leaves groupDt unchanged
 TEST(TimestepGpu, DivvZeroGroup)
 {
-    using T                                  = double;
-    thrust::device_vector<LocalIndex> groups = std::vector<int>{0, 2};
-    GroupView                         grpView{0, 2, 1, rawPtr(groups), rawPtr(groups) + 1};
+    using T = double;
+    // one fixed group [0,64) with identically zero divergence
+    sph::GroupView grpView{.firstBody = 0, .lastBody = sph::GroupView::groupSize};
 
-    thrust::device_vector<T>     divv    = std::vector<T>{0, 0};
-    thrust::device_vector<float> groupDt(1, 1e10f);
+    thrust::device_vector<T>     divv(sph::GroupView::groupSize, T{0});
+    thrust::device_vector<float> groupDt(grpView.numGroups(), 1e10f);
 
     float Krho = 0.2;
     groupDivvTimestepGpu(Krho, grpView, rawPtr(divv), rawPtr(groupDt));
@@ -85,27 +89,27 @@ TEST(TimestepGpu, DivvZeroGroup)
 
 TEST(TimestepGpu, Acc)
 {
-    using T                                  = double;
-    thrust::device_vector<LocalIndex> groups = std::vector<int>{10, 20, 40};
-    GroupView                         grpView{10, 40, 2, rawPtr(groups), rawPtr(groups) + 1};
+    using T = double;
+    // two consecutive groups of GroupView::groupSize particles: [0,64) and [64,128)
+    sph::GroupView grpView{.firstBody = 0, .lastBody = 128};
 
-    thrust::device_vector<T> ax(40), ay(40), az(40), h(40);
+    thrust::device_vector<T> ax(128), ay(128), az(128), h(128);
 
     thrust::sequence(ax.begin(), ax.end(), 100);
     thrust::sequence(ay.begin(), ay.end(), 200);
     thrust::sequence(az.begin(), az.end(), 300);
-    thrust::fill(h.begin() + groups[0], h.begin() + groups[1], 1.0);
-    thrust::fill(h.begin() + groups[1], h.begin() + groups[2], 2.0);
+    thrust::fill(h.begin(), h.begin() + 64, 1.0);
+    thrust::fill(h.begin() + 64, h.end(), 2.0);
 
-    thrust::device_vector<float> groupDt(groups.size() - 1, 1e10f);
+    thrust::device_vector<float> groupDt(grpView.numGroups(), 1e10f);
 
     float etaAcc = 0.2;
     groupAccTimestepGpu(etaAcc, grpView, rawPtr(ax), rawPtr(ay), rawPtr(az), rawPtr(h), rawPtr(groupDt));
 
     thrust::host_vector<float> probe = groupDt;
 
-    EXPECT_NEAR(probe[0], etaAcc * std::sqrt((1.0) / std::sqrt(norm2(Vec3<T>{100 + 19, 200 + 19, 300 + 19}))), 1e-8);
-    EXPECT_NEAR(probe[1], etaAcc * std::sqrt((2.0) / std::sqrt(norm2(Vec3<T>{100 + 39, 200 + 39, 300 + 39}))), 1e-8);
+    EXPECT_NEAR(probe[0], etaAcc * std::sqrt((1.0) / std::sqrt(norm2(Vec3<T>{163, 263, 363}))), 1e-8);
+    EXPECT_NEAR(probe[1], etaAcc * std::sqrt((2.0) / std::sqrt(norm2(Vec3<T>{227, 327, 427}))), 1e-8);
 }
 
 //! @brief M2b guard: rhoTimestep on an empty local range returns +inf before the divv availability
@@ -182,7 +186,7 @@ TEST(TimestepGpu, MomentumEnergyZeroGroups)
     sphexa::ParticlesData<cstone::execution::Gpu> d;
     d.dtCourant = std::vector<float>{1, 2, 3, 4, 5};
 
-    GroupView grp{0, 0, 0, nullptr, nullptr};
+    sph::GroupView grp{0, 0};
     gpu::computeMomentumEnergy<false>(grp, nullptr, d, Box<double>{0, 1});
 
     // the skipped reduce leaves dtCourant intact and minDtCourant at the +inf seed

@@ -26,7 +26,7 @@
  * exercised directly.
  *
  * On the GPU build, the round trip exercises computeFluidLayout(Gpu), stablePartition(Gpu),
- * gatherArrays(Gpu) and the cstone spatial group builder computeGroupSplits(Gpu); at the end of each
+ * gatherArrays(Gpu) and the fixed-body-range group construction; at the end of each
  * rank's work no pending CUDA error may survive (cudaDeviceSynchronize + cudaGetLastError, checked
  * collectively so both ranks report).
  */
@@ -44,7 +44,6 @@
 #include "cstone/cuda/device_vector.h"
 #include "cstone/cuda/gpu_config.cuh"
 #include "cstone/cuda/stream_holder.cuh"
-#include "cstone/traversal/groups_gpu.h"
 #endif
 
 #include "cstone/domain/domain.hpp"
@@ -209,10 +208,10 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
         ASSERT_EQ(fluidTreeView.layout[i], fluidLayoutHost[i]) << "leaf " << i;
     }
 
-    // step 7 (groups): on the CPU, sph::computeGroups over [fluidFirst:fluidLast) is the trivial
-    // whole-range group (numGroups == 1, groupStart/groupEnd pointing at firstBody/lastBody). That is a
-    // pure assignment with no logic to exercise, so there is nothing to assert here beyond the empty owned
-    // range already checked above. The GPU variant below covers the real spatial group builder.
+    // step 7 (groups): groups are fixed-body-range blocks, so [fluidFirst:fluidLast) is covered by
+    // ceil(range / groupSize) groups (zero for an empty owned range). That is a pure assignment with no
+    // logic to exercise, so there is nothing to assert here beyond the empty owned range already checked
+    // above. The GPU variant below builds the corresponding cstone group view.
     ASSERT_LE(fluidFirst, fluidLast);
 
     // step 9: restore the full SFC order with the cached inverse permutation
@@ -240,8 +239,8 @@ TEST(ZeroFluidRank, partitionAndGroups)
 #ifdef SPH_EXA_PTYPE_GPU_TEST
 /*! @brief partition -> empty fluid requests -> empty-range group construction -> restore, GPU
  *
- * Same scenario as the CPU variant; the group construction uses the real cstone spatial group
- * builder (computeGroupSplits) over the owned fluid range, mirroring the ve-pt GPU path.
+ * Same scenario as the CPU variant; the group construction covers the owned fluid range with
+ * fixed-body-range groups, mirroring the ve-pt GPU path.
  */
 template<class KeyType, class T>
 void zeroFluidRankPartitionGpu(int rank, int numRanks)
@@ -367,61 +366,33 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
     fluidTreeView.layout       = rawPtr(fluidLayoutAcc);
     EXPECT_EQ(toHost(fluidLayoutAcc), fluidLayoutHost);
 
-    // step 7 (groups): the cstone spatial group builder over the owned fluid range
-    // [fluidFirst:fluidLast) with the fluid view; the zero-fluid rank owns an empty range and must
-    // come out with zero groups and an empty range, crash-free
-    GroupData<execution::Gpu> groups;
-    {
-        DeviceVector<LocalIndex> numSplitsPerGroup;
-        float tolFactor = 2.0f;
-        cstone::Box<T> box{0, 1};
-        //! the device-side dispatch (traversal/groups_gpu.cu) accepts exactly warpSize and 2 * warpSize,
-        //! with the nvcc-compiled warpSize = 32. GpuConfig::warpSize seen from this host TU has no
-        //! __CUDACC__ and evaluates to 64, so 2 * GpuConfig::warpSize would hand 128 to the dispatcher
-        //! and throw "Unsupported spatial group size". Pass the accepted 64 (= 2 * 32) explicitly. This
-        //! is not the SPH production group size, which is sph::nsGroupSize() == warpSize == 32
-        //! (hydro_ve/xmass_gpu.cu); 64 is the size ryoanji's gravity groups use (TravConfig::targetSize).
-        constexpr unsigned groupSize = 64;
-        computeGroupSplits(stream.exec(), fluidFirst, fluidLast, rawPtr(d_x), rawPtr(d_y), rawPtr(d_z), rawPtr(d_h),
-                           rawPtr(d_leaves), numLeaves, rawPtr(fluidLayoutAcc), box, groupSize, tolFactor,
-                           numSplitsPerGroup, groups.data);
-        stream.sync();
-    }
-    groups.firstBody  = fluidFirst;
-    groups.lastBody   = fluidLast;
-    groups.numGroups  = LocalIndex(groups.data.size()) - 1;
-    groups.groupStart = rawPtr(groups.data);
-    groups.groupEnd   = rawPtr(groups.data) + 1;
+    // step 7 (groups): fixed-body-range groups over the owned fluid range [fluidFirst:fluidLast).
+    // All groups of the range are active; the zero-fluid rank owns an empty range and must come out
+    // with zero groups and an empty range, crash-free
+    GroupView<64> groups{fluidFirst, fluidLast};
 
     {
-        std::vector<LocalIndex> groupRanges = toHost(groups.data);
-        auto                    rangesMsg   = [](const std::vector<LocalIndex>& ranges)
-        {
-            std::ostringstream os;
-            os << ranges.size() << " entries:";
-            for (LocalIndex r : ranges) { os << ' ' << r; }
-            return os.str();
-        };
         FirstMismatch groupsMismatch;
         if (rank == 1)
         {
-            // empty fluid range: zero groups, the single range entry repeats the (empty) end
-            groupsMismatch(groups.numGroups == 0, "rank 1: ", groups.numGroups, " groups for an empty fluid range");
-            groupsMismatch(groupRanges == std::vector<LocalIndex>{fluidLast},
-                           "rank 1: group ranges " + rangesMsg(groupRanges) + ", expected one entry " +
-                               std::to_string(fluidLast));
+            // empty fluid range: zero groups spanning the empty range
+            groupsMismatch(groups.numGroups() == 0, "rank 1: ", groups.numGroups(), " groups for an empty fluid range");
+            groupsMismatch(groups.firstBody == fluidLast && groups.lastBody == fluidLast,
+                           "rank 1: group range [", groups.firstBody, ":", groups.lastBody, ") not the empty [",
+                           fluidLast, ":", fluidLast, ")");
         }
         else
         {
             // positive control: the owned fluid range is covered by >= 1 group in [fluidFirst:fluidLast)
-            groupsMismatch(groups.numGroups >= 1, "rank ", rank, ": ", groups.numGroups, " groups for the non-empty range [",
-                           fluidFirst, ":", fluidLast, ")");
-            if (groups.numGroups >= 1)
+            groupsMismatch(groups.numGroups() >= 1, "rank ", rank, ": ", groups.numGroups(),
+                           " groups for the non-empty range [", fluidFirst, ":", fluidLast, ")");
+            if (groups.numGroups() >= 1)
             {
-                groupsMismatch(groupRanges.front() == fluidFirst, "rank ", rank, ": first group start ",
-                               groupRanges.front(), " != fluidFirst ", fluidFirst);
-                groupsMismatch(groupRanges.back() == fluidLast, "rank ", rank, ": last group end ",
-                               groupRanges.back(), " != fluidLast ", fluidLast);
+                groupsMismatch(groups.groupStart(0) == fluidFirst, "rank ", rank, ": first group start ",
+                               groups.groupStart(0), " != fluidFirst ", fluidFirst);
+                groupsMismatch(groups.groupEnd(groups.numGroups() - 1) == fluidLast, "rank ", rank,
+                               ": last group end ", groups.groupEnd(groups.numGroups() - 1), " != fluidLast ",
+                               fluidLast);
             }
         }
         ASSERT_TRUE(allRanksTrue(groupsMismatch.ok())) << groupsMismatch.str();
