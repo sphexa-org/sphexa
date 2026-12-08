@@ -62,12 +62,6 @@ public:
         nonFluidContiguous_ = contiguous;
     }
 
-    //! @brief the fraction to persist with the IC, as determined by applyNonFluidFraction(): the effective
-    //! fraction that actually describes ptype, or 0 if no fraction is known to apply (e.g. restored classes
-    //! together with an ignored CLI request). Writing the raw CLI request instead would fabricate an
-    //! attribute that does not describe the particle classes and cause a spurious conflict on the next restart.
-    double nonFluidFractionToPersist() const { return nonFluidFractionToPersist_; }
-
     cstone::Box<typename Dataset::RealType> init(int rank, int numRanks, size_t cbrtNumPart, Dataset& d,
                                                  IFileReader* reader) const
     {
@@ -90,82 +84,13 @@ private:
 
     double nonFluidFrac_       = 0.0;
     bool   nonFluidContiguous_ = false;
-    //! set by applyNonFluidFraction (which is const); read by nonFluidFractionToPersist()
-    mutable double nonFluidFractionToPersist_ = 0.0;
 
     //! @brief apply the per-init non-fluid fraction option (no-op for frac <= 0). Requires the ptype field,
     //! which is only allocated by the ve-pt propagator; markNonFluidFraction throws if ptype is not allocated.
-    //! On a restart the restored classes are detected from the input file's datasets (see
-    //! ParticlesData::ptypeRestoredFromFile) and a fraction change is rejected (resolveNonFluidMarking).
     void applyNonFluidFraction(Dataset& simData) const
     {
-        // the CLI value overrides the settings; on restarts, FileInit reads the input file's size-1 file
-        // attributes into constants() (readFileAttributes), so a fraction persisted by the fresh run
-        // (writeSettings with the nonFluidFracKey extra setting) is available here. Marking is idempotent, but
-        // marks are only ever set, never cleared, so a ptype-restored dataset (see ptypeRestoredFromFile) is
-        // not re-marked: re-marking with a different fraction would silently union the classes. Changing the
-        // fraction on restart is therefore rejected (see resolveNonFluidMarking).
-        std::optional<double> persistedFrac;
-        auto                  it = constants().find(nonFluidFracKey);
-        if (it != constants().end()) { persistedFrac = it->second; }
-
-        // Whether the classes were restored comes from the input file's datasets (ptypeRestoredFromFile), not
-        // from the ptype content: a restored dump can legitimately hold no non-fluid particle anymore. The
-        // content scan is only a fallback for a fresh IC that pre-marked ptype. The per-rank result is purely
-        // local (a rank may own zero non-fluid particles while others do, e.g. with --nonfluid-contiguous), so
-        // it is reduced into a global flag: every rank must take the same branch because the actions differ in
-        // whether they enter markNonFluidFraction, whose contiguous path contains an MPI_Allgather, and the
-        // conflict throw must fire on all ranks. Among ptype-allocating ranks, none returns before this
-        // reduction (frac <= 0 leads to the 'none' action only after the collective).
-
-        //! ptype-less propagators (std/ve/nbody) never allocate ptype: there is nothing to mark, and the
-        //! globalNonFluidRestored collective must not be entered unconditionally. Allocation is decided
-        //! identically on all ranks by activateFields, so this early return is uniform across ranks.
-        if (not simData.hydro.isAllocated("ptype"))
-        {
-            if (nonFluidFrac_ > 0.0 or (persistedFrac and *persistedFrac > 0.0))
-            {
-                throw std::runtime_error("a non-fluid fraction is set, but the particle-class field 'ptype' is not "
-                                         "allocated (only the ve-pt propagator provides it)\n");
-            }
-            return;
-        }
-
-        bool restored =
-            globalNonFluidRestored(simData.hydro.ptypeRestoredFromFile || hasNonFluidParticles(simData.hydro),
-                                   simData.comm);
-
-        NonFluidMarking plan = resolveNonFluidMarking(nonFluidFrac_, persistedFrac, restored);
-
-        switch (plan.action)
-        {
-            case NonFluidMarking::Action::none:
-                // any effective fraction here is the persisted one that already describes restored classes
-                nonFluidFractionToPersist_ = plan.frac;
-                return;
-            case NonFluidMarking::Action::mark:
-                markNonFluidFraction(simData.hydro, plan.frac, nonFluidContiguous_, simData.comm);
-                nonFluidFractionToPersist_ = plan.frac;
-                return;
-            case NonFluidMarking::Action::conflict:
-                throw std::runtime_error(
-                    "Cannot change the non-fluid fraction on restart: the input dump already contains the particle "
-                    "classes in 'ptype' (persisted nonfluid_frac " +
-                    std::to_string(*persistedFrac) + ", requested " + std::to_string(nonFluidFrac_) + ")\n");
-            case NonFluidMarking::Action::keepRestored:
-            {
-                // the ignored CLI fraction is not persisted: no known fraction describes the restored classes
-                nonFluidFractionToPersist_ = 0.0;
-                int rank = 0;
-                MPI_Comm_rank(simData.comm, &rank);
-                if (rank == 0)
-                {
-                    std::cout << "Input file provides the particle classes in 'ptype', keeping them and ignoring "
-                                 "--nonfluid-frac (the stored classes may be all-fluid)\n";
-                }
-                return;
-            }
-        }
+        if (nonFluidFrac_ <= 0.0) { return; }
+        markNonFluidFraction(simData.hydro, nonFluidFrac_, nonFluidContiguous_, simData.comm);
     }
 
     void runTagging(IFileReader* reader, Dataset& simData) const

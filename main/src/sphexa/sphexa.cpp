@@ -119,17 +119,14 @@ int main(int argc, char** argv)
     //! @brief validate the non-fluid fraction in the driver, rank-uniformly (every rank parses the same command
     //! line), instead of relying on the guards inside markNonFluidFraction: those are only reached when classes
     //! are actually marked, so NaN (std::stod accepts "nan") and negative values would silently behave like
-    //! "option absent" and a malformed request would go unreported on a restart that keeps restored classes.
+    //! "option absent" and a malformed request would go unreported.
     //! The feasibility rule for a fraction > 0.5 without --nonfluid-contiguous is deliberately left to
-    //! markNonFluidFraction: it must only fire when the fraction is actually marked, otherwise a restart whose
-    //! restored ptype already encodes such a persisted fraction would abort without marking anything.
+    //! markNonFluidFraction, which owns the limits of its selection rules.
     if (std::isnan(nonFluidFrac) || nonFluidFrac < 0.0 || nonFluidFrac > 1.0)
     {
         throw std::runtime_error("--nonfluid-frac must be in [0, 1], got " + std::to_string(nonFluidFrac) + "\n");
     }
-    //! --nonfluid-contiguous only modifies how a fraction is marked, it has no effect on its own. Requiring an
-    //! explicit fraction here also keeps a restart from silently switching the (persisted) fraction to the
-    //! contiguous rule.
+    //! --nonfluid-contiguous only modifies how a fraction is marked, it has no effect on its own.
     if (nonFluidContiguous && nonFluidFrac <= 0.0)
     {
         throw std::runtime_error("--nonfluid-contiguous requires an explicit --nonfluid-frac\n");
@@ -181,16 +178,7 @@ int main(int argc, char** argv)
     float theta    = parser.get("--theta", haveGrav ? 0.5f : 1.0f);
 
     if (!parser.exists("-o")) { outFile += fileWriter->suffix(); }
-    if (writeEnabled)
-    {
-        //! @brief persist the effective non-fluid fraction with the IC: it travels into the dump's file attributes
-        //! and lets a restart detect a changed fraction request (see applyNonFluidFraction). Persist what was
-        //! actually applied, not the raw CLI request: when restored ptype ignored the request, no fraction is written.
-        InitSettings extra;
-        double       persistFrac = simInit->nonFluidFractionToPersist();
-        if (persistFrac > 0.0) { extra[nonFluidFracKey] = persistFrac; }
-        writeSettings(simInit->constants(), outFile, fileWriter.get(), extra);
-    }
+    if (writeEnabled) { writeSettings(simInit->constants(), outFile, fileWriter.get()); }
     if (rank == 0) { std::cout << "Data generated for " << d.numParticlesGlobal << " global particles\n"; }
 
     uint64_t bucketSizeFocus = 64;
@@ -350,10 +338,8 @@ void printHelp(char* name, int rank)
                 \t for finding particle-particle interactions\n\n");
 
         printf("\t--nonfluid-frac F \t Mark fraction F of the particles as non-fluid (gravity-only).\n\
-                \t Per-init option, persisted with the IC. A restart keeps the ptype provided by the input\n\
-                \t dump: if the dump contains the ptype dataset, --nonfluid-frac is ignored (the stored\n\
-                \t classes are kept, even if they are all fluid) and a different persisted fraction is\n\
-                \t rejected; dumps without ptype are marked from scratch.\n\
+                \t Per-init option. ptype restored from an input dump is kept as is and re-marking with a\n\
+                \t different fraction unions the classes (debug option, not detected).\n\
                 \t Valid range [0:0.5], or [0:1] with --nonfluid-contiguous. [default 0]\n\n");
 
         printf("\t--nonfluid-contiguous \t Use contiguous selection (ids < F*Ntotal) with --nonfluid-frac instead\n\

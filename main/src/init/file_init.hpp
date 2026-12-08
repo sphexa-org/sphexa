@@ -65,14 +65,6 @@ void restoreDataset(IFileReader* reader, Dataset& d)
     //! @brief dataset names of the current step view; queried between setStep and closeStep
     auto datasetNames = reader->datasetNames();
 
-    //! @brief restored-vs-fresh decision for the non-fluid classes uses which datasets the file provides,
-    //! not the ptype content: a restored dump may legitimately hold no non-fluid particle anymore
-    if constexpr (HasPtype<Dataset>::value)
-    {
-        std::string ptypeName = Dataset::prefix + std::string("ptype");
-        d.ptypeRestoredFromFile =
-            std::find(datasetNames.begin(), datasetNames.end(), ptypeName) != datasetNames.end();
-    }
     for (size_t i = 0; i < fieldPointers.size(); ++i)
     {
         if (d.isConserved(i))
@@ -305,11 +297,8 @@ public:
         else if (d.isAllocated("u")) { replicateField(reader, "u", d.u, T(1)); }
         cstone::fill(d.exec, d.du_m1.begin(), d.du_m1.end(), 0);
         cstone::fill(d.exec, d.rung.begin(), d.rung.end(), 0);
-        //! @brief restore the particle classes when the split input carries ptype, mirroring the
-        //! restore-vs-fresh decision of restoreDataset (dataset presence, not content). Zero-filling
-        //! unconditionally would silently drop the non-fluid classes; applyNonFluidFraction would then
-        //! read ptypeRestoredFromFile == false and re-mark a (possibly different) class set from the
-        //! regenerated ids on a fraction restart.
+        //! @brief restore the particle classes when the split input carries ptype. Zero-filling
+        //! unconditionally would silently drop the non-fluid classes of a pre-marked IC.
         if (d.isAllocated("ptype"))
         {
             auto datasetNames = reader->datasetNames();
@@ -330,13 +319,11 @@ public:
                     size_t sIdx = numSplits * i;
                     std::fill(outTmp.data() + sIdx, outTmp.data() + sIdx + numSplits, src[i]);
                 }
-                d.ptype                 = std::move(outTmp);
-                d.ptypeRestoredFromFile = true;
+                d.ptype = std::move(outTmp);
             }
             else
             {
                 cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0);
-                d.ptypeRestoredFromFile = false;
             }
         }
         cstone::scale(d.exec, d.vx.data(), d.vx.data() + d.vx.size(), d.x_m1.data(), d.minDt);

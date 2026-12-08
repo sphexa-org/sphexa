@@ -257,8 +257,6 @@ public:
     FieldVector<HydroType> dV11, dV12, dV13, dV22, dV23, dV33; // Velocity gradient components
     FieldVector<uint8_t>   rung;                               // rung per particle of previous timestep
     FieldVector<uint8_t>   ptype;     // particle class: 0 = fluid (SPH + gravity), non-zero = gravity-only
-    //! true iff ptype was read from the input file by restoreDataset (a restored class set, even if all-fluid)
-    bool ptypeRestoredFromFile{false};
     FieldVector<uint64_t>  id;        // unique particle id
     FieldVector<HydroType> dtCourant; // per-particle timestep restriction
 

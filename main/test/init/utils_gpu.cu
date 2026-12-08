@@ -26,8 +26,8 @@
 /*! @file
  * @brief GPU versions of the non-fluid fraction marking tests
  *
- * The CPU variants live in utils.cpp. On the GPU dataset, markNonFluidFraction and hasNonFluidParticles
- * take the D2H/H2D copy path instead of std::copy, which is what these tests exercise.
+ * The CPU variants live in utils.cpp. On the GPU dataset, markNonFluidFraction takes the D2H/H2D copy
+ * path instead of std::copy, which is what these tests exercise.
  */
 
 #include <stdexcept>
@@ -110,51 +110,3 @@ TEST(NonFluidFractionGpu, emptyRankWithPtype)
     EXPECT_NO_THROW(markNonFluidFraction(d, 0.25));
 }
 
-TEST(HasNonFluidParticlesGpu, unallocatedPtype)
-{
-    GpuDataset d;
-    d.setConserved("x", "y", "z", "h", "m", "id");
-    d.setDependent("keys");
-    d.resize(8);
-
-    EXPECT_FALSE(d.isAllocated("ptype"));
-    EXPECT_FALSE(hasNonFluidParticles(d));
-}
-
-TEST(HasNonFluidParticlesGpu, allFluid)
-{
-    GpuDataset d;
-    d.setConserved("x", "y", "z", "h", "m", "id", "ptype");
-    d.setDependent("keys");
-    d.resize(8);
-    d.ptype = std::vector<uint8_t>(8, 0);
-
-    EXPECT_TRUE(d.isAllocated("ptype"));
-    EXPECT_FALSE(hasNonFluidParticles(d));
-}
-
-TEST(HasNonFluidParticlesGpu, nonFluidPresent)
-{
-    GpuDataset d;
-    d.setConserved("x", "y", "z", "h", "m", "id", "ptype");
-    d.setDependent("keys");
-    d.resize(8);
-
-    std::vector<uint8_t> ptype(8, 0);
-    ptype[5] = 1;
-    d.ptype  = ptype;
-
-    //! @brief a single marked particle indicates ptype restored from a dump
-    EXPECT_TRUE(hasNonFluidParticles(d));
-}
-
-TEST(HasNonFluidParticlesGpu, emptyRank)
-{
-    GpuDataset d;
-    d.setConserved("x", "y", "z", "h", "m", "id", "ptype");
-    d.setDependent("keys");
-    d.resize(0);
-
-    EXPECT_TRUE(d.isAllocated("ptype"));
-    EXPECT_FALSE(hasNonFluidParticles(d));
-}

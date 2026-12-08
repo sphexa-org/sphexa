@@ -35,7 +35,6 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -186,15 +185,10 @@ void initFieldsAtRest(Dataset& d, double m_part)
  * global particle count). For glass ICs this empties a rank entirely — temporary test-only variant
  * for the zero-fluid-rank config (b); never used for production mixed runs.
  *
- * Idempotent: the selection is a pure function of the particle id, so re-marking an already-marked
- * dataset with the same fraction re-marks the same ids. A restart from a ptype-less dump zero-fills ptype
- * first (restoreDataset) and then marks. Marks are only ever set, never cleared, so re-marking with a
- * DIFFERENT fraction would union the classes (particles marked under either rule stay non-fluid).
- * applyNonFluidFraction guards against this: a dump whose ptype dataset was restored (see
- * ParticlesData::ptypeRestoredFromFile) is not re-marked and a fraction change on restart is rejected
- * (resolveNonFluidMarking). Looking at the file's datasets, rather than scanning ptype content, also
- * recognizes a restored dump whose ptype is legitimately all-fluid (e.g. all non-fluid particles already
- * consumed), which must not be re-marked.
+ * Idempotent for the same fraction: the selection is a pure function of the particle id, so re-marking an
+ * already-marked dataset re-marks the same ids. Marks are only ever set, never cleared, so re-marking with
+ * a DIFFERENT fraction unions the classes (particles marked under either rule stay non-fluid); this is
+ * accepted for a debug option and not detected or rejected.
  * GPU mechanics: generateParticleIDs is
  * host-MPI code, so ids are copied D2H, the selection runs on the host and ptype is uploaded H2D — no
  * kernels, no new .cu (host TU).
@@ -218,11 +212,11 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
                                  "the id % stride rule cannot realize it (stride rounds to 1, i.e. every particle "
                                  "marked)\n");
     }
-    //! @brief ptype is only allocated by propagators that conserve it (ve-pt); guard before any ptype access,
-    //! this also covers the restart path where the fraction is read from the dump's file attributes. The two
-    //! checks are distinct: isAllocated is a field-state query (a legitimately allocated but zero-length ptype
-    //! of a rank without particles keeps working), while the size check rejects a ptype that was never resized
-    //! to the particle count or only partially so, which would run the copies below off the end of the buffer
+    //! @brief ptype is only allocated by propagators that conserve it (ve-pt); guard before any ptype access.
+    //! The two checks are distinct: isAllocated is a field-state query (a legitimately allocated but
+    //! zero-length ptype of a rank without particles keeps working), while the size check rejects a ptype that
+    //! was never resized to the particle count or only partially so, which would run the copies below off the
+    //! end of the buffer
     if (not d.isAllocated("ptype"))
     {
         throw std::runtime_error("nonfluid fraction requires the particle-class field 'ptype', which is only "
@@ -323,93 +317,6 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
         cstone::syncGpu(d.exec);
     }
     else { std::copy(ptypeHost.begin(), ptypeHost.end(), d.ptype.begin()); }
-}
-
-/*! @brief whether @p d holds any non-fluid particles on the local rank
- *
- * A content query (used as a safety fallback for pre-marked ICs): an empty or unallocated ptype yields
- * false. Whether a dump's classes were restored is decided from the input file's datasets (see
- * ParticlesData::ptypeRestoredFromFile), not from this content scan, because a restored dump can legitimately
- * hold no non-fluid particle (e.g. after all were consumed). ptype is copied to the host, which costs one
- * D2H transfer per init on GPU (acceptable at initialization.) This is a purely local query over the rank's
- * owned particles, _not_ a global property: a rank may own no non-fluid particles while others do. Callers
- * that make a collective decision must reduce the result across ranks first (see globalNonFluidRestored).
- */
-template<class Dataset>
-bool hasNonFluidParticles(const Dataset& d)
-{
-    if (not d.isAllocated("ptype") or d.ptype.empty()) { return false; }
-
-    const auto& ptype = cstone::toHost(d.ptype);
-    return std::any_of(ptype.begin(), ptype.end(), [](auto p) { return p != 0; });
-}
-
-/*! @brief combine the per-rank "ptype restored/marked" flags into one global decision
- *
- * The local query is not a global property: a rank can own no non-fluid particle even though the dataset
- * has some, so every rank must agree on the branch taken by applyNonFluidFraction. MPI_MAX over ints is
- * the required collective. Kept as a free function so the reduction itself is unit-testable.
- */
-inline bool globalNonFluidRestored(bool localRestored, MPI_Comm comm)
-{
-    int local = localRestored ? 1 : 0, global = 0;
-    MPI_Allreduce(&local, &global, 1, MPI_INT, MPI_MAX, comm);
-    return global != 0;
-}
-
-//! @brief decision of whether the non-fluid fraction still has to be marked into the dataset
-struct NonFluidMarking
-{
-    enum class Action
-    {
-        //!< nothing to mark: no fraction was requested or persisted, or ptype is already restored and the
-        //!< persisted fraction is unchanged by the CLI request (see resolveNonFluidMarking)
-        none,
-        mark,         //!< mark the effective fraction with markNonFluidFraction
-        keepRestored, //!< ptype restored from the dump is kept, the CLI fraction is ignored
-        conflict      //!< CLI fraction differs from the persisted one on a ptype-restored dataset
-    };
-
-    Action action = Action::none;
-    double frac   = 0.0; //!< effective fraction, the CLI value wins over the persisted one
-};
-
-/*! @brief decide whether and with which fraction the non-fluid classes have to be marked
- *
- * @param cliFrac         fraction requested on the command line, <= 0 if not given
- * @param persistedFrac   fraction persisted in the input file's attributes, if any
- * @param restoredClasses whether the dataset already contains non-fluid particles from a dump; must be the
- *                        MPI-reduced (global) flag, not a per-rank local value, so that all ranks agree
- * @return the effective fraction and the action to take
- *
- * Restored classes are never re-marked, because marks can only be set, not cleared: re-marking with a
- * different fraction would union the particle classes. An explicit CLI fraction that differs from the
- * persisted one is therefore reported as a conflict, while a matching (or absent) CLI fraction silently
- * keeps the restored ptype.
- *
- * Action::none is returned if the effective fraction is <= 0 (no CLI and no persisted fraction), and for a
- * restored ptype whose persisted fraction is unchanged: either the CLI fraction equals the persisted one, or
- * the CLI value is absent and the persisted fraction already describes the restored classes.
- */
-inline NonFluidMarking resolveNonFluidMarking(double cliFrac, std::optional<double> persistedFrac, bool restoredClasses)
-{
-    NonFluidMarking plan;
-    plan.frac = cliFrac > 0.0 ? cliFrac : persistedFrac.value_or(0.0);
-    if (plan.frac <= 0.0) { return plan; }
-
-    if (not restoredClasses)
-    {
-        plan.action = NonFluidMarking::Action::mark;
-        return plan;
-    }
-
-    if (cliFrac > 0.0 and persistedFrac and std::abs(cliFrac - *persistedFrac) > 1e-12)
-    {
-        plan.action = NonFluidMarking::Action::conflict;
-    }
-    else if (cliFrac > 0.0 and not persistedFrac) { plan.action = NonFluidMarking::Action::keepRestored; }
-
-    return plan;
 }
 
 //! @brief Used to read the default values of dataset attributes
