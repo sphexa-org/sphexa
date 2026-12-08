@@ -14,7 +14,7 @@
  * all-non-fluid layout (a rank whose whole buffer is non-fluid must issue an empty request set and
  * match nothing).
  *
- * On the GPU build, the round trip exercises computeFluidLayout(Gpu), stablePartition(Gpu) and the
+ * On the GPU build, the round trip exercises sph::computeFluidLayout(Gpu), sph::stablePartition(Gpu) and the
  * GPU halo exchange with dedicated scratch buffers; the send path requires the
  * GATHER_RANGES(uint8_t, unsigned) instantiation to link.
  */
@@ -34,6 +34,7 @@
 #include "cstone/domain/domain.hpp"
 #include "cstone/halos/halos.hpp"
 #include "cstone/primitives/primitives_acc.hpp"
+#include "sph/ptypes.hpp"
 #include "cstone/tree/cs_util.hpp"
 #include "halo_test_utils.hpp"
 
@@ -162,7 +163,7 @@ void fluidRoundTripCpu(int rank, int numRanks)
 
     // step 2: fluid layout, verified against a brute-force per-leaf count (covers zero-fluid leaves)
     std::vector<LocalIndex> fluidLayoutAcc, fluidLayoutHost;
-    computeFluidLayout(execution::cpu, domain.layout(), ptype.data(), fluidLayoutAcc, fluidLayoutHost, 1.05);
+    sph::computeFluidLayout(execution::cpu, domain.layout(), ptype.data(), fluidLayoutAcc, fluidLayoutHost, 1.05);
 
     std::span<const LocalIndex> layout = domain.layout();
     TreeNodeIndex numLeaves            = TreeNodeIndex(layout.size()) - 1;
@@ -202,7 +203,7 @@ void fluidRoundTripCpu(int rank, int numRanks)
     // step 4: fused stable partition + gather of the conserved set
     std::vector<LocalIndex> ordering(bufSize), orderingInv(bufSize);
     std::vector<uint64_t> partitionScratch(bufSize);
-    stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
+    sph::stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
                     reinterpret_cast<unsigned*>(partitionScratch.data()));
     FirstMismatch compactedFluidMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
@@ -312,7 +313,7 @@ void zeroFluidRankRequests(int rank, int numRanks)
             ptype0[layout0[leaf] + 1] = p;
         }
         std::vector<LocalIndex> fluidLayout0, fluidLayout0Host;
-        computeFluidLayout(execution::cpu, layout0, ptype0.data(), fluidLayout0, fluidLayout0Host, 1.05);
+        sph::computeFluidLayout(execution::cpu, layout0, ptype0.data(), fluidLayout0, fluidLayout0Host, 1.05);
 
         std::vector<uint8_t> ptype1(layout1.back(), 1);
         if (leafFluid(3))
@@ -321,7 +322,7 @@ void zeroFluidRankRequests(int rank, int numRanks)
             ptype1[1] = 0;
         }
         std::vector<LocalIndex> fluidLayout1, fluidLayout1Host;
-        computeFluidLayout(execution::cpu, layout1, ptype1.data(), fluidLayout1, fluidLayout1Host, 1.05);
+        sph::computeFluidLayout(execution::cpu, layout1, ptype1.data(), fluidLayout1, fluidLayout1Host, 1.05);
 
         auto& ptype       = (rank == 0) ? ptype0 : ptype1;
         auto& fluidLayout = (rank == 0) ? fluidLayout0Host : fluidLayout1Host;
@@ -469,7 +470,7 @@ void fluidRoundTripGpu(int rank, int numRanks)
     // step 2: fluid layout on the device, then D2H for the request exchange and the checks
     std::vector<LocalIndex> fluidLayoutHost;
     DeviceVector<LocalIndex> fluidLayoutAcc;
-    computeFluidLayout(execution::Gpu(stream.exec()), domain.layout(), rawPtr(d_ptype), fluidLayoutAcc, fluidLayoutHost,
+    sph::computeFluidLayout(execution::Gpu(stream.exec()), domain.layout(), rawPtr(d_ptype), fluidLayoutAcc, fluidLayoutHost,
                        1.05);
 
     std::vector<LocalIndex> layoutHost(domain.layout().size());
@@ -503,7 +504,7 @@ void fluidRoundTripGpu(int rank, int numRanks)
     // step 4: fused stable partition + gather of the conserved set
     DeviceVector<LocalIndex> d_ordering(bufSize), d_orderingInv(bufSize);
     DeviceVector<uint64_t> d_partitionScratch(bufSize);
-    stablePartition(execution::Gpu(stream.exec()), rawPtr(d_ptype), bufSize, nFluid, rawPtr(d_ordering),
+    sph::stablePartition(execution::Gpu(stream.exec()), rawPtr(d_ptype), bufSize, nFluid, rawPtr(d_ordering),
                     rawPtr(d_orderingInv), reinterpret_cast<unsigned*>(rawPtr(d_partitionScratch)));
 
     DeviceVector<KeyType> d_keys0 = d_keys;

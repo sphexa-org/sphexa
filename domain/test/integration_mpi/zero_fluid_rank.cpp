@@ -25,7 +25,7 @@
  * zero-group skip) to be meaningful in production; here the cstone primitives underneath are
  * exercised directly.
  *
- * On the GPU build, the round trip exercises computeFluidLayout(Gpu), stablePartition(Gpu),
+ * On the GPU build, the round trip exercises sph::computeFluidLayout(Gpu), sph::stablePartition(Gpu),
  * gatherArrays(Gpu) and the fixed-body-range group construction; at the end of each
  * rank's work no pending CUDA error may survive (cudaDeviceSynchronize + cudaGetLastError, checked
  * collectively so both ranks report).
@@ -49,6 +49,7 @@
 #include "cstone/domain/domain.hpp"
 #include "cstone/halos/halos.hpp"
 #include "cstone/primitives/primitives_acc.hpp"
+#include "sph/ptypes.hpp"
 #include "cstone/traversal/groups.hpp"
 #include "cstone/tree/cs_util.hpp"
 #include "halo_test_utils.hpp"
@@ -120,7 +121,7 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
 
     // step 2: fluid layout, verified against a brute-force per-leaf count
     std::vector<LocalIndex> fluidLayoutAcc, fluidLayoutHost;
-    computeFluidLayout(execution::cpu, layout, ptype.data(), fluidLayoutAcc, fluidLayoutHost, 1.05);
+    sph::computeFluidLayout(execution::cpu, layout, ptype.data(), fluidLayoutAcc, fluidLayoutHost, 1.05);
 
     TreeNodeIndex numLeaves = TreeNodeIndex(layout.size()) - 1;
     ASSERT_TRUE(allRanksTrue(fluidLayoutHost.size() == std::size_t(numLeaves) + 1))
@@ -160,7 +161,7 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
     // no compacted fluid slots exist and the gather only touches the non-fluid tail
     std::vector<LocalIndex> ordering(bufSize), orderingInv(bufSize);
     std::vector<uint64_t> partitionScratch(bufSize);
-    stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
+    sph::stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
                     reinterpret_cast<unsigned*>(partitionScratch.data()));
     FirstMismatch compactedFluidMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
@@ -280,7 +281,7 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
     // step 2: fluid layout on the device, then D2H for the request exchange and the checks
     std::vector<LocalIndex> fluidLayoutHost;
     DeviceVector<LocalIndex> fluidLayoutAcc;
-    computeFluidLayout(execution::Gpu(stream.exec()), std::span<const LocalIndex>{rawPtr(d_layout), layoutHost.size()},
+    sph::computeFluidLayout(execution::Gpu(stream.exec()), std::span<const LocalIndex>{rawPtr(d_layout), layoutHost.size()},
                        rawPtr(d_ptype), fluidLayoutAcc, fluidLayoutHost, 1.05);
 
     TreeNodeIndex numLeaves = TreeNodeIndex(layoutHost.size()) - 1;
@@ -319,7 +320,7 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
     // step 4: fused stable partition + gather of a small conserved set
     DeviceVector<LocalIndex> d_ordering(bufSize), d_orderingInv(bufSize);
     DeviceVector<uint64_t> d_partitionScratch(bufSize);
-    stablePartition(execution::Gpu(stream.exec()), rawPtr(d_ptype), bufSize, nFluid, rawPtr(d_ordering),
+    sph::stablePartition(execution::Gpu(stream.exec()), rawPtr(d_ptype), bufSize, nFluid, rawPtr(d_ordering),
                     rawPtr(d_orderingInv), reinterpret_cast<unsigned*>(rawPtr(d_partitionScratch)));
 
     DeviceVector<KeyType> d_keys0  = d_keys;

@@ -72,6 +72,8 @@
 #include "cstone/primitives/primitives_gpu.h"
 #include "cstone/util/tuple_util.hpp"
 #include "sph/particles_data.hpp"
+#include "sph/ptypes.hpp"
+#include "sph/ptypes_gpu.hpp"
 #include "sph/sph.hpp"
 
 #include "ipropagator.hpp"
@@ -319,7 +321,7 @@ public:
         //! The host copy (one D2H transfer of numLeaves+1 indices plus a sync per step) is required by
         //! the host-side Halos::exchangeRequests interface and the startCell/endCell offsets below;
         //! it is not an avoidable round-trip.
-        cstone::computeFluidLayout(domain.exec(), domain.layout(), cstone::rawPtr(d.ptype), fluidLayoutAcc_,
+        sph::computeFluidLayout(domain.exec(), domain.layout(), cstone::rawPtr(d.ptype), fluidLayoutAcc_,
                                    fluidLayoutHost_, d.getAllocGrowthRate());
         size_t nFluid = fluidLayoutHost_.back();
 
@@ -744,8 +746,8 @@ private:
         //! non-fluid flags), carved before the gathers.
         //! nFluid is fluidLayoutHost_.back() from step 2, i.e. produced by computeFluidLayout from the same
         //! device ptype in the same sync, so the exact nFluid-vs-ptype check is debug-only (both in
-        //! primitives_acc.hpp and primitives_gpu.cu) and costs nothing on the per-step path in release builds.
-        cstone::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), bufSize, nFluid, cstone::rawPtr(ordering_),
+        //! sph/ptypes.hpp and sph/ptypes_gpu.cu) and costs nothing on the per-step path in release builds.
+        sph::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), bufSize, nFluid, cstone::rawPtr(ordering_),
                                 cstone::rawPtr(orderingInv_),
                                 reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
 

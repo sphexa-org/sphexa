@@ -1,13 +1,29 @@
 /*
- * Cornerstone octree
+ * MIT License
  *
  * Copyright (c) 2024 CSCS, ETH Zurich
+ *               2024 University of Basel
  *
- * Please, refer to the LICENSE file in the root directory.
- * SPDX-License-Identifier: MIT License
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
-/*! @file @brief GPU tests for the fused stable partition, the fluid leaf layout helper and the masked fill
+/*! @file @brief GPU tests for the fused stable partition and the fluid leaf layout helper
  */
 
 #include <random>
@@ -17,12 +33,14 @@
 #include "gtest/gtest.h"
 
 #include "cstone/cuda/stream_holder.cuh"
-#include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/primitives/primitives_gpu.h"
+#include "sph/ptypes.hpp"
+#include "sph/ptypes_gpu.hpp"
 
-#include "../../unit/primitives/stable_partition_checks.hpp"
+#include "ptypes_checks.hpp"
 
 using namespace cstone;
+using namespace sph;
 
 namespace
 {

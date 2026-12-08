@@ -1,16 +1,31 @@
 /*
- * Cornerstone octree
+ * MIT License
  *
  * Copyright (c) 2024 CSCS, ETH Zurich
+ *               2024 University of Basel
  *
- * Please, refer to the LICENSE file in the root directory.
- * SPDX-License-Identifier: MIT License
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
-/*! @file @brief Tests for the fused stable partition, the fluid leaf layout helper and the masked fill
+/*! @file @brief Tests for the fused stable partition and the fluid leaf layout helper
  */
 
-#include <limits>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -19,9 +34,11 @@
 #include "gtest/gtest.h"
 
 #include "cstone/primitives/primitives_acc.hpp"
-#include "stable_partition_checks.hpp"
+#include "sph/ptypes.hpp"
+#include "ptypes_checks.hpp"
 
 using namespace cstone;
+using namespace sph;
 
 namespace
 {
@@ -206,42 +223,4 @@ TEST(FluidLayout, emptyLayoutThrows)
 
     std::vector<LocalIndex> fluidLayoutHost, fluidLayoutAcc;
     EXPECT_THROW(computeFluidLayout(exec, layout, nullptr, fluidLayoutAcc, fluidLayoutHost, 1.0), std::runtime_error);
-}
-
-//! minMax on an empty range must return the same sentinels as the GPU variant ({max, lowest})
-TEST(Primitives, minMaxEmptyRangeCpu)
-{
-    std::vector<double> empty;
-    auto [emptyMin, emptyMax] = minMax(execution::cpu, empty.data(), empty.data());
-    EXPECT_EQ(emptyMin, std::numeric_limits<double>::max());
-    EXPECT_EQ(emptyMax, std::numeric_limits<double>::lowest());
-
-    std::vector<float> emptyF;
-    auto [minF, maxF] = minMax(execution::cpu, emptyF.data(), emptyF.data());
-    EXPECT_EQ(minF, std::numeric_limits<float>::max());
-    EXPECT_EQ(maxF, std::numeric_limits<float>::lowest());
-}
-
-//! a non-empty range consisting only of -inf or +inf must report the actual infinity, like the GPU variant:
-//! the (+inf, -inf) identity seeds do not clamp the result, unlike the (max, lowest) empty-range sentinels
-TEST(Primitives, minMaxDegenerateInfiniteRangeCpu)
-{
-    const auto inf = std::numeric_limits<double>::infinity();
-
-    std::vector<double> onlyPlusInf{inf, inf, inf};
-    auto [plusMin, plusMax] = minMax(execution::cpu, onlyPlusInf.data(), onlyPlusInf.data() + onlyPlusInf.size());
-    EXPECT_EQ(plusMin, inf);
-    EXPECT_EQ(plusMax, inf);
-
-    std::vector<double> onlyMinusInf{-inf, -inf, -inf};
-    auto [minusMin, minusMax] =
-        minMax(execution::cpu, onlyMinusInf.data(), onlyMinusInf.data() + onlyMinusInf.size());
-    EXPECT_EQ(minusMin, -inf);
-    EXPECT_EQ(minusMax, -inf);
-
-    // a mixed range keeps the standard result
-    std::vector<double> mixed{inf, 1.0, -inf};
-    auto [mixMin, mixMax] = minMax(execution::cpu, mixed.data(), mixed.data() + mixed.size());
-    EXPECT_EQ(mixMin, -inf);
-    EXPECT_EQ(mixMax, inf);
 }

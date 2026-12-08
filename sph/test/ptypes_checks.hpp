@@ -11,15 +11,18 @@
  */
 #pragma once
 
+#include <cstdint>
 #include <random>
 #include <vector>
 
 #include "gtest/gtest.h"
 
-#include "cstone/primitives/primitives_acc.hpp"
+#include "cstone/tree/definitions.h"
 
-namespace cstone
+namespace sph
 {
+
+using cstone::LocalIndex;
 
 //! @brief check both permutations for consistency: written everywhere, inverse of each other
 inline void checkPermutations(const std::vector<uint8_t>& ptype,
@@ -105,4 +108,4 @@ inline LocalIndex randomFlags(std::mt19937& gen, LocalIndex n, std::vector<uint8
     return nFluid;
 }
 
-} // namespace cstone
+} // namespace sph
