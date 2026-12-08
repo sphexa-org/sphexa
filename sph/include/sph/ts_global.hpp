@@ -84,24 +84,19 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
     if constexpr (d.useGpu)
     {
         if (d.divv.empty()) { throw std::runtime_error("Divv needs to be available in rhoTimestep\n"); }
-        auto [minDivv, maxDivv] =
-            cstone::minMax(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last);
-        // Propagate a NaN divergence explicitly instead of relying on std::max(NaN, x) == x.
-        // A NaN that is not an extremum is invisible to the min/max reduction (all comparisons with
-        // NaN are false), so the full range has to be scanned, like the CPU path below does.
-        if (std::isnan(minDivv) || std::isnan(maxDivv) ||
-            cstone::hasNaN(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last))
-        {
-            maxAbsDivv = std::numeric_limits<T>::quiet_NaN();
-        }
-        else { maxAbsDivv = std::max(std::abs(minDivv), std::abs(maxDivv)); }
+        //! a single pass over the range: max|divv| with NaN propagation. A NaN that is not an extremum is
+        //! invisible to a min/max reduction (all comparisons with NaN are false), so the NaN scan has to be
+        //! part of the same reduction rather than a separate hasNaN pass.
+        maxAbsDivv = cstone::maxAbsNaN(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first,
+                                       rawPtr(d.divv) + last);
     }
     else
     {
         if (d.divv.empty()) { throw std::runtime_error("Divv needs to be available in rhoTimestep\n"); }
 
         // Propagate a NaN divergence instead of relying on std::max alone (std::max drops NaN, which
-        // would silently hide a broken divv). Matches the explicit full-range NaN scan of the GPU path.
+        // would silently hide a broken divv). Matches the fused NaN-propagating max reduction of the
+        // GPU path (cstone::maxAbsNaN).
         bool anyNonFinite = false;
 #pragma omp parallel for reduction(max : maxAbsDivv) reduction(|| : anyNonFinite)
         for (size_t i = first; i < last; ++i)

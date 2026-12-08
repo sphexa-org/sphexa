@@ -160,8 +160,8 @@ private:
                 MPI_Comm_rank(simData.comm, &rank);
                 if (rank == 0)
                 {
-                    std::cout << "Input file already contains non-fluid particles (ptype), keeping them and ignoring "
-                                 "--nonfluid-frac\n";
+                    std::cout << "Input file provides the particle classes in 'ptype', keeping them and ignoring "
+                                 "--nonfluid-frac (the stored classes may be all-fluid)\n";
                 }
                 return;
             }

@@ -14,6 +14,7 @@
  *
  */
 
+#include <limits>
 #include <numeric>
 #include <vector>
 #include <thrust/device_vector.h>
@@ -39,4 +40,27 @@ TEST(PrimitivesGpu, MinMax)
 
     EXPECT_EQ(min, 1.);
     EXPECT_EQ(max, 10.);
+}
+
+//! @brief a non-empty all-inf range must report the actual infinity, not the clamping (max, lowest) sentinels:
+//! the CPU variant seeds its reduction with the same (+inf, -inf) identity, so both backends agree here
+TEST(PrimitivesGpu, MinMaxDegenerateInfiniteRange)
+{
+    using thrust::raw_pointer_cast;
+
+    const double inf = std::numeric_limits<double>::infinity();
+
+    StreamHolder stream;
+
+    thrust::device_vector<double> onlyPlusInf(3, inf);
+    auto [plusMin, plusMax] = minMax(stream.exec(), raw_pointer_cast(onlyPlusInf.data()),
+                                     raw_pointer_cast(onlyPlusInf.data()) + onlyPlusInf.size());
+    EXPECT_EQ(plusMin, inf);
+    EXPECT_EQ(plusMax, inf);
+
+    thrust::device_vector<double> onlyMinusInf(3, -inf);
+    auto [minusMin, minusMax] = minMax(stream.exec(), raw_pointer_cast(onlyMinusInf.data()),
+                                       raw_pointer_cast(onlyMinusInf.data()) + onlyMinusInf.size());
+    EXPECT_EQ(minusMin, -inf);
+    EXPECT_EQ(minusMax, -inf);
 }

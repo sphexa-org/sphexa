@@ -33,6 +33,7 @@
 #include <array>
 #include <cstring>
 #include <iostream>
+#include <string_view>
 #include <vector>
 #include <variant>
 
@@ -349,7 +350,25 @@ public:
         {
             if (this->isAllocated(i))
             {
+                bool wasEmpty = std::visit([](auto* arg) { return arg->empty(); }, data_[i]);
                 std::visit([size, gr = allocGrowthRate_](auto* arg) { reallocate(*arg, size, gr); }, data_[i]);
+                //! ptype's default is all-fluid (0). This is the single central initialization point: the
+                //! device/host pool allocator does not value-initialize newly allocated memory
+                //! (util::uninitialized_allocator), so without this a freshly allocated ptype holds random
+                //! bytes and an initial condition that does not zero it would silently classify arbitrary
+                //! particles as non-fluid. Only the first allocation (empty -> size) is zeroed; later
+                //! resizes must preserve the conserved classes, which the domain sync fills for newly
+                //! arrived particles.
+                if (wasEmpty && std::string_view(fieldNames[i]) == "ptype")
+                {
+                    std::visit(
+                        [](auto* arg)
+                        {
+                            if (!arg->empty())
+                                cstone::fill(ParticlesData::exec, arg->data(), arg->data() + arg->size(), uint8_t(0));
+                        },
+                        data_[i]);
+                }
             }
         }
     }

@@ -24,7 +24,7 @@ struct DeviceNeighborhoodData
 
     template<class Dataset, class T>
     void build(const cstone::GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups,
-               cstone::LocalIndex totalBodies = 0);
+               std::optional<cstone::LocalIndex> totalBodies = std::nullopt);
 
     template<class... Args>
     void ijLoop(cstone::ijloop::IjLoopData<Args...>) const;
@@ -44,7 +44,7 @@ struct DeviceNeighborhoodData::Impl
 {
     template<class Dataset, class T>
     void build(const cstone::GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups,
-               cstone::LocalIndex totalBodies)
+               std::optional<cstone::LocalIndex> totalBodies)
     {
         if (subgroups && groups.firstBody == 0 && groups.lastBody == 0)
         {
@@ -78,11 +78,13 @@ struct DeviceNeighborhoodData::Impl
             }
             else { builder = cstone::ijloop::GpuAlwaysTraverseNeighborhoodBuilder{d.ngmax}; }
 
-            if (totalBodies == 0) { totalBodies = d.size(); }
+            //! totalBodies is only supplied when the caller's particle count differs from the buffer size;
+            //! 0 is a legitimate value, hence the explicit optional
+            cstone::LocalIndex numBodies = totalBodies.value_or(d.size());
             std::visit(
                 [&](auto const& nb)
                 {
-                    neighborhood = nb.build(cstone::execution::gpuDefaultStream, d.treeView, box, totalBodies, groups,
+                    neighborhood = nb.build(cstone::execution::gpuDefaultStream, d.treeView, box, numBodies, groups,
                                             rawPtr(d.x), rawPtr(d.y), rawPtr(d.z), rawPtr(d.h));
                 },
                 builder);
@@ -112,7 +114,7 @@ struct DeviceNeighborhoodData::Impl
 
 template<class Dataset, class T>
 void DeviceNeighborhoodData::build(const cstone::GroupView& groups, Dataset& d, const cstone::Box<T>& box,
-                                   bool subgroups, cstone::LocalIndex totalBodies)
+                                   bool subgroups, std::optional<cstone::LocalIndex> totalBodies)
 {
     assert(impl);
     impl->build(groups, d, box, subgroups, totalBodies);

@@ -160,6 +160,26 @@ TEST(InitUtilsMpi, nanFractionThrows)
     EXPECT_THROW(markNonFluidFraction(d, nan, false, MPI_COMM_WORLD), std::runtime_error);
 }
 
+//! @brief a non-positive or non-finite smoothing length on a single rank must make *every* rank throw: the
+//! invalid-h check is reduced collectively, so the rank owning the bad h cannot throw alone and leave the other
+//! ranks behind in a subsequent collective
+TEST(InitUtilsMpi, invalidSmoothingLengthThrowsOnAllRanks)
+{
+    int rank = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+
+    CpuDataset d;
+    setupDataset(d, 4, rank);
+
+    // only rank 0 owns an invalid h, but the reduction turns it into a global failure
+    if (rank == 0) { d.h[0] = 0.0; }
+    EXPECT_THROW(markNonFluidFraction(d, 0.5, false, MPI_COMM_WORLD), std::runtime_error);
+
+    // same for a non-finite h (catches a signature-blind isfinite/hMin <= 0 check)
+    if (rank == 0) { d.h[0] = std::numeric_limits<double>::infinity(); }
+    EXPECT_THROW(markNonFluidFraction(d, 0.5, false, MPI_COMM_WORLD), std::runtime_error);
+}
+
 //! @brief a fresh IC (no restored ptype) is marked with the CLI fraction, which is what gets persisted
 TEST(InitUtilsMpi, applyNonFluidFractionMarks)
 {
@@ -201,6 +221,28 @@ TEST(InitUtilsMpi, applyNonFluidFractionKeepsRestoredAllFluid)
         EXPECT_EQ(p, 0);
     }
     EXPECT_DOUBLE_EQ(init.nonFluidFractionToPersist(), 0.5);
+}
+
+//! @brief a restart whose restored ptype already encodes a fraction > 0.5 must not be rejected just because
+//! --nonfluid-contiguous is absent: no classes are marked, so the spread rule's plausibility does not apply
+TEST(InitUtilsMpi, applyNonFluidFractionAboveHalfKeepsRestored)
+{
+    int rank = 0, numRanks = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &numRanks);
+
+    SimData simData;
+    simData.comm = MPI_COMM_WORLD;
+
+    FractionTestInit init(0.6, true);        // persisted 0.6, ptype restored from the file
+    init.setNonFluidFraction(0.6, false);    // matching CLI fraction, non-contiguous
+    EXPECT_NO_THROW(init.init(rank, numRanks, 0, simData, nullptr));
+
+    for (auto p : simData.hydro.ptype)
+    {
+        EXPECT_EQ(p, 0);
+    }
+    EXPECT_DOUBLE_EQ(init.nonFluidFractionToPersist(), 0.6);
 }
 
 //! @brief changing the fraction on a restored dump is a conflict on every rank

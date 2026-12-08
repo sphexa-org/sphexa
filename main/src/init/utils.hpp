@@ -211,8 +211,9 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
     if (frac == 0.0) { return; }
     if (frac > 0.5 && not contiguous)
     {
-        throw std::runtime_error("nonfluid fraction > 0.5: the id % stride rule cannot realize it "
-                                 "(stride rounds to 1, i.e. every particle marked)\n");
+        throw std::runtime_error("nonfluid fraction > 0.5 requires contiguous selection (--nonfluid-contiguous): "
+                                 "the id % stride rule cannot realize it (stride rounds to 1, i.e. every particle "
+                                 "marked)\n");
     }
     //! @brief ptype is only allocated by propagators that conserve it (ve-pt); guard before any ptype access,
     //! this also covers the restart path where the fraction is read from the dump's file attributes. The two
@@ -274,10 +275,28 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
 
     //! @brief the marked non-fluid h keeps its IC value (gravity softening) and feeds egrav and
     //! accelerationTimestep — assert it stays finite/sane
-    if (localCount > 0)
+    //!
+    //! The check is reduced across ranks: the contiguous selection above already entered a collective
+    //! (MPI_Allgather), so a rank-local throw would abort a subset of the ranks and leave the rest in a
+    //! mismatched collective. Participation is unconditional (a rank owning no particle contributes "ok"),
+    //! which is safe because applyNonFluidFraction enters this function on all ranks. The reduction is
+    //! skipped when MPI has not been initialized, so the unit tests can call this function without mpirun.
     {
-        auto [hMin, hMax] = cstone::minMax(d.exec, cstone::rawPtr(d.h), cstone::rawPtr(d.h) + localCount);
-        if (not std::isfinite(hMin) || not std::isfinite(hMax) || hMin <= 0)
+        int localInvalid = 0;
+        if (localCount > 0)
+        {
+            auto [hMin, hMax] = cstone::minMax(d.exec, cstone::rawPtr(d.h), cstone::rawPtr(d.h) + localCount);
+            if (not std::isfinite(hMin) || not std::isfinite(hMax) || hMin <= 0) { localInvalid = 1; }
+        }
+
+        int globalInvalid = localInvalid;
+        int mpiInitialized = 0;
+        MPI_Initialized(&mpiInitialized);
+        if (mpiInitialized)
+        {
+            MPI_Allreduce(&localInvalid, &globalInvalid, 1, MPI_INT, MPI_MAX, comm);
+        }
+        if (globalInvalid)
         {
             throw std::runtime_error("markNonFluidFraction: IC smoothing lengths are not finite/positive\n");
         }

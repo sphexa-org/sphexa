@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <span>
 #include <stdexcept>
 
@@ -63,8 +64,28 @@ std::tuple<T, T> minMax(execution::Cpu, const T* first, const T* last)
 {
     assert(last >= first);
 
-    T minimum = INFINITY;
-    T maximum = -INFINITY;
+    //! empty range: the same sentinels as the GPU variant ({max, lowest}), so results do not depend on the
+    //! backend. Callers that use minMax as the seed of a subsequent reduction (e.g. an MPI_MIN/MAX) guard
+    //! the empty case themselves instead of relying on the (+inf, -inf) identity.
+    if (first == last) { return std::make_tuple(std::numeric_limits<T>::max(), std::numeric_limits<T>::lowest()); }
+
+    //! non-empty range: seed the reduction with the (+inf, -inf) identity where the type has infinities.
+    //! Seeding with (max, lowest) would clamp a non-empty all-+inf (all--inf) range to (max, max)
+    //! ((lowest, lowest)), whereas thrust::minmax_element on the GPU reports the actual infinity; the
+    //! identity keeps both backends identical for every non-empty input. Types without infinities keep
+    //! the (max, lowest) seeds, which is exact for them.
+    T minimum;
+    T maximum;
+    if constexpr (std::numeric_limits<T>::has_infinity)
+    {
+        minimum = std::numeric_limits<T>::infinity();
+        maximum = -std::numeric_limits<T>::infinity();
+    }
+    else
+    {
+        minimum = std::numeric_limits<T>::max();
+        maximum = std::numeric_limits<T>::lowest();
+    }
 
 #pragma omp parallel for reduction(min : minimum) reduction(max : maximum)
     for (size_t pi = 0; pi < std::size_t(last - first); pi++)
@@ -151,8 +172,10 @@ inline void stablePartition(execution::Cpu,
     for (LocalIndex i = 0; i < n; ++i)
     {
         LocalIndex dest = (ptype[i] == 0) ? fluidCount++ : nFluid + nonFluidCount++;
-        // Mirror the GPU kernel: with an inconsistent nFluid in a release build, drop out-of-range
-        // destinations instead of corrupting memory. Callers must pass the exact fluid count.
+        // Mirror the GPU kernel: with an inconsistent nFluid in a release build, dropping out-of-range
+        // destinations keeps the write from corrupting memory, but it cannot yield a valid permutation:
+        // in-range destinations can still be duplicated and ordering_ slots can stay unset, and the
+        // subsequent gathers would use them as source indices. Callers must pass the exact fluid count.
         if (dest < n)
         {
             ordering[dest]   = i;
@@ -184,7 +207,11 @@ void computeFluidLayout(execution::Cpu,
                         double growthRate)
 {
     TreeNodeIndex numLeafNodes = TreeNodeIndex(layout.size()) - 1;
-    assert(numLeafNodes >= 0);
+    //! release-active guard: an empty layout has no leaf nodes, and the loop below would write
+    //! fluidLayoutHost[-1]. The GPU variant would otherwise launch a zero-block kernel
+    //! (cudaErrorInvalidConfiguration), i.e. the two backends would fail differently.
+    //! layout.size() == 1 (zero leaves) stays valid and yields a single fluid offset 0.
+    if (layout.empty()) { throw std::runtime_error("computeFluidLayout: empty layout\n"); }
 
     reallocate(fluidLayoutHost, numLeafNodes + 1, growthRate);
     reallocate(fluidLayoutAcc, numLeafNodes + 1, growthRate);

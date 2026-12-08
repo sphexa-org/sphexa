@@ -10,7 +10,9 @@
 /*! @file @brief Tests for the fused stable partition, the fluid leaf layout helper and the masked fill
  */
 
+#include <limits>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -193,4 +195,53 @@ TEST(FluidLayout, allFluidEqualsLayout)
 
     EXPECT_EQ(fluidLayoutHost, layout);
     EXPECT_EQ(fluidLayoutAcc, layout);
+}
+
+//! an empty layout is rejected release-actively on both backends instead of writing fluidLayoutHost[-1]
+//! (CPU) or launching a zero-block kernel (GPU)
+TEST(FluidLayout, emptyLayoutThrows)
+{
+    execution::Cpu exec;
+    std::span<const LocalIndex> layout;
+
+    std::vector<LocalIndex> fluidLayoutHost, fluidLayoutAcc;
+    EXPECT_THROW(computeFluidLayout(exec, layout, nullptr, fluidLayoutAcc, fluidLayoutHost, 1.0), std::runtime_error);
+}
+
+//! minMax on an empty range must return the same sentinels as the GPU variant ({max, lowest})
+TEST(Primitives, minMaxEmptyRangeCpu)
+{
+    std::vector<double> empty;
+    auto [emptyMin, emptyMax] = minMax(execution::cpu, empty.data(), empty.data());
+    EXPECT_EQ(emptyMin, std::numeric_limits<double>::max());
+    EXPECT_EQ(emptyMax, std::numeric_limits<double>::lowest());
+
+    std::vector<float> emptyF;
+    auto [minF, maxF] = minMax(execution::cpu, emptyF.data(), emptyF.data());
+    EXPECT_EQ(minF, std::numeric_limits<float>::max());
+    EXPECT_EQ(maxF, std::numeric_limits<float>::lowest());
+}
+
+//! a non-empty range consisting only of -inf or +inf must report the actual infinity, like the GPU variant:
+//! the (+inf, -inf) identity seeds do not clamp the result, unlike the (max, lowest) empty-range sentinels
+TEST(Primitives, minMaxDegenerateInfiniteRangeCpu)
+{
+    const auto inf = std::numeric_limits<double>::infinity();
+
+    std::vector<double> onlyPlusInf{inf, inf, inf};
+    auto [plusMin, plusMax] = minMax(execution::cpu, onlyPlusInf.data(), onlyPlusInf.data() + onlyPlusInf.size());
+    EXPECT_EQ(plusMin, inf);
+    EXPECT_EQ(plusMax, inf);
+
+    std::vector<double> onlyMinusInf{-inf, -inf, -inf};
+    auto [minusMin, minusMax] =
+        minMax(execution::cpu, onlyMinusInf.data(), onlyMinusInf.data() + onlyMinusInf.size());
+    EXPECT_EQ(minusMin, -inf);
+    EXPECT_EQ(minusMax, -inf);
+
+    // a mixed range keeps the standard result
+    std::vector<double> mixed{inf, 1.0, -inf};
+    auto [mixMin, mixMax] = minMax(execution::cpu, mixed.data(), mixed.data() + mixed.size());
+    EXPECT_EQ(mixMin, -inf);
+    EXPECT_EQ(mixMax, inf);
 }

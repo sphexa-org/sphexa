@@ -50,9 +50,11 @@
  * recompute keys from the positions and resurrect them (identical to ve). Conserved totals
  * (mass/energy) intentionally drop while removals occur.
  *
- * SPH quantities of non-fluid particles (prho, divv, curlv, gradh, xm, nc, c11..c33, dV11..dV33,
- * dtCourant, fluid-only -f fields) are stale/undefined in dumps: they are computed on the fluid range
- * only; the default output set holds only finite values and shared observables are not ptype-filtered.
+ * SPH quantities of non-fluid particles are not computed (they are outside the fluid-compacted range):
+ * rho, p, prho and c are overwritten with the 0 placeholder before output (zeroNonFluidEOS), as are the
+ * requested divv/curlv/gradh (zeroNonFluidIad_). The remaining fluid-only quantities (xm, nc, c11..c33,
+ * dV11..dV33, dtCourant) are stale/undefined for non-fluid particles and are not part of the output set;
+ * the default output fields therefore hold only finite values and shared observables are not ptype-filtered.
  *
  * @author Felix Thaler <thaler@cscs.ch>
  */
@@ -314,6 +316,9 @@ public:
         //! No communication: the whole-leaf halo delivery premise makes per-leaf fluid counts
         //! peer-consistent. fluidLayout is indexed by focus-tree leaves in the fluid-compacted
         //! index space: fluidLayout[i] is the number of fluid particles in all leaves before leaf i.
+        //! The host copy (one D2H transfer of numLeaves+1 indices plus a sync per step) is required by
+        //! the host-side Halos::exchangeRequests interface and the startCell/endCell offsets below;
+        //! it is not an avoidable round-trip.
         cstone::computeFluidLayout(domain.exec(), domain.layout(), cstone::rawPtr(d.ptype), fluidLayoutAcc_,
                                    fluidLayoutHost_, d.getAllocGrowthRate());
         size_t nFluid = fluidLayoutHost_.back();
@@ -599,6 +604,11 @@ public:
             }
         };
 
+        // zero the non-fluid slots of the requested IAD trio: phase 7 writes divv/curlv/gradh over the
+        // fluid range only, so their non-fluid slots hold stale (potentially NaN) values. Same placeholder
+        // contract as zeroNonFluidEOS for rho/p/prho/c.
+        zeroNonFluidIad_(first, last, simData);
+
         // first output pass: write everything allocated at the end of computeForces(), except prho/c which
         // are sanitized by the EOS pass below. The requested divv/curlv/gradh are permanently allocated and
         // phase-7-written, so they are attached by the phase-9 restore and written directly here (no
@@ -648,6 +658,45 @@ public:
     }
 
 private:
+    //! @brief overwrite the non-fluid slots of the requested divv/curlv/gradh trio with 0 before output
+    //!
+    //! Non-fluid particles are outside the fluid-compacted range the IAD kernels run on, so their trio
+    //! entries are stale (zero-initialized after a resize, otherwise whatever the buffer donation left
+    //! there) and can be NaN. The trio is only allocated when it is an output (iadTrioRequested_), so the
+    //! caller guard is cheap. GPU path: sph::gpu::zeroNonFluidFields (eos_gpu.cu).
+    void zeroNonFluidIad_(size_t first, size_t last, DataType& simData)
+    {
+        auto& d = simData.hydro;
+        if (not iadTrioRequested_ || first >= last) { return; }
+        if (d.ptype.size() < last || d.divv.size() < last || d.curlv.size() < last || d.gradh.size() < last)
+        {
+            return;
+        }
+
+        if constexpr (cstone::execution::HaveGpu<Acc>{})
+        {
+            sph::gpu::zeroNonFluidFields(first, last, cstone::rawPtr(d.ptype), cstone::rawPtr(d.divv),
+                                         cstone::rawPtr(d.curlv), cstone::rawPtr(d.gradh));
+        }
+        else
+        {
+            const auto* ptype  = d.ptype.data();
+            auto*       divv   = d.divv.data();
+            auto*       curlv  = d.curlv.data();
+            auto*       gradh  = d.gradh.data();
+#pragma omp parallel for schedule(static)
+            for (size_t i = first; i < last; ++i)
+            {
+                if (ptype[i] != 0)
+                {
+                    divv[i]  = 0;
+                    curlv[i] = 0;
+                    gradh[i] = 0;
+                }
+            }
+        }
+    }
+
     //! @brief the fixed partition gather set, keys first, in sync gather order; ptype rides in ConservedFields
     auto fixedGatherList(DataType& simData)
     {

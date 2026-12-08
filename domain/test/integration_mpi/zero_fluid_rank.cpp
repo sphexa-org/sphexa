@@ -194,21 +194,11 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
         ASSERT_EQ(fluidTreeView.layout[i], fluidLayoutHost[i]) << "leaf " << i;
     }
 
-    // step 7 (groups): CPU group construction over the owned fluid range [fluidFirst:fluidLast) is
-    // the trivial whole-range group (sph/groups.hpp); on the zero-fluid rank it degenerates to a
-    // single group over an empty range
-    GroupData<execution::Cpu> groups;
-    groups.firstBody  = fluidFirst;
-    groups.lastBody   = fluidLast;
-    groups.numGroups  = 1;
-    groups.groupStart = &groups.firstBody;
-    groups.groupEnd   = &groups.lastBody;
-    auto gv           = groups.view();
-    ASSERT_EQ(gv.numGroups, 1);
-    ASSERT_EQ(gv.firstBody, fluidFirst);
-    ASSERT_EQ(gv.lastBody, fluidLast);
-    if (rank == 0) { ASSERT_LT(gv.firstBody, gv.lastBody); }
-    else { ASSERT_EQ(gv.firstBody, gv.lastBody); } // empty group range on the zero-fluid rank
+    // step 7 (groups): on the CPU, sph::computeGroups over [fluidFirst:fluidLast) is the trivial
+    // whole-range group (numGroups == 1, groupStart/groupEnd pointing at firstBody/lastBody). That is a
+    // pure assignment with no logic to exercise, so there is nothing to assert here beyond the empty owned
+    // range already checked above. The GPU variant below covers the real spatial group builder.
+    ASSERT_LE(fluidFirst, fluidLast);
 
     // step 9: restore the full SFC order with the cached inverse permutation
     gatherArrays(execution::cpu, std::span<const LocalIndex>{orderingInv.data(), std::size_t(bufSize)}, 0, gatherList,

@@ -214,6 +214,29 @@ bool hasNaN(execution::Gpu exec, const T* first, const T* last)
 template bool hasNaN(execution::Gpu, const double*, const double*);
 template bool hasNaN(execution::Gpu, const float*, const float*);
 
+//! @brief binary op for maxAbsNaN: NaN always wins, otherwise the larger magnitude
+template<class T>
+struct MaxAbsNaN
+{
+    HOST_DEVICE_FUN T operator()(T a, T b) const
+    {
+        if (std::isnan(a)) { return a; }
+        if (std::isnan(b)) { return b; }
+        return a < b ? b : a;
+    }
+};
+
+template<class T>
+T maxAbsNaN(execution::Gpu exec, const T* first, const T* last)
+{
+    if (first == last) { return T(0); }
+    return thrust::transform_reduce(thrustExecPolicy(exec), first, last,
+                                    [] HOST_DEVICE_FUN(const T v) { return v < T(0) ? -v : v; }, T(0), MaxAbsNaN<T>{});
+}
+
+template float maxAbsNaN(execution::Gpu, const float*, const float*);
+template double maxAbsNaN(execution::Gpu, const double*, const double*);
+
 using thrust::get;
 
 template<class T>
@@ -475,9 +498,10 @@ __global__ void stablePartitionKernel(const uint8_t* ptype,
     if (tid < n)
     {
         LocalIndex dest = (ptype[tid] == 0) ? tid - nonFluidScan[tid] : nFluid + nonFluidScan[tid];
-        // nFluid is only checked for nFluid <= n on the host (the exact count is debug-only). If an
-        // inconsistent nFluid still produces an out-of-range destination, drop the write instead of
-        // corrupting memory; callers must pass the exact fluid count for a valid permutation.
+        // nFluid is only checked for nFluid <= n on the host (the exact count is debug-only). Dropping an
+        // out-of-range destination prevents memory corruption, but it cannot yield a valid permutation:
+        // in-range destinations can still be duplicated and some ordering slots stay unset. Callers must
+        // pass the exact fluid count for a valid permutation.
         if (dest < n)
         {
             ordering[dest]   = tid;
@@ -567,7 +591,9 @@ void computeFluidLayout(execution::Gpu exec,
                         double growthRate)
 {
     TreeNodeIndex numLeafNodes = TreeNodeIndex(layout.size()) - 1;
-    assert(numLeafNodes >= 0);
+    //! release-active guard, see the CPU variant: an empty layout would launch a zero-block kernel
+    //! (cudaErrorInvalidConfiguration) and index fluidLayoutHost[-1]
+    if (layout.empty()) { throw std::runtime_error("computeFluidLayout: empty layout\n"); }
 
     reallocate(fluidLayoutHost, numLeafNodes + 1, growthRate);
     reallocate(fluidLayoutAcc, numLeafNodes + 1, growthRate);

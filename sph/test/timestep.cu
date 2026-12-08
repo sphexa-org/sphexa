@@ -189,8 +189,10 @@ TEST(TimestepGpu, MomentumEnergyZeroGroups)
     EXPECT_EQ(toHost(d.dtCourant), (std::vector<float>{1, 2, 3, 4, 5}));
     EXPECT_TRUE(std::isinf(d.minDtCourant));
 
-    // no pending CUDA error may survive the call
-    checkGpuErrors(cudaDeviceSynchronize());
+    // no pending CUDA error may survive the call. Deliberately not checkGpuErrors(): it calls
+    // exit(EXIT_FAILURE), which would make the assertions below unreachable.
+    cudaError_t syncErr = cudaDeviceSynchronize();
+    ASSERT_EQ(syncErr, cudaSuccess) << cudaGetErrorString(syncErr);
     cudaError_t err = cudaGetLastError();
     ASSERT_EQ(err, cudaSuccess) << cudaGetErrorString(err);
 }

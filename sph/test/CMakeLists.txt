@@ -14,8 +14,10 @@ set(testname sph_tests)
 add_executable(${testname} ${UNIT_TESTS})
 
 target_compile_options(${testname} PRIVATE -Wall -Wextra -Wno-unknown-pragmas)
-target_include_directories(${testname} PRIVATE ${CSTONE_DIR} ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(${testname} PRIVATE GTest::gtest_main)
+# timestep.cpp includes sph/ts_global.hpp, which includes <mpi.h>; sph itself does not carry the MPI
+# include path or link flags, so the test target has to (same as main/test)
+target_include_directories(${testname} PRIVATE ${MPI_CXX_INCLUDE_PATH} ${CSTONE_DIR} ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(${testname} PRIVATE ${MPI_CXX_LIBRARIES} GTest::gtest_main)
 add_test(NAME ${testname} COMMAND ${testname})
 
 install(TARGETS ${testname} RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR}/hydro)
@@ -36,8 +38,11 @@ if (SPH_EXA_WITH_CUDA OR SPH_EXA_WITH_HIP)
     set(testname sph_gpu_tests)
     add_executable(${testname} ${UNIT_TESTS_GPU})
 
-    target_include_directories(${testname} PRIVATE ${CSTONE_DIR} ${PROJECT_SOURCE_DIR}/include)
-    target_link_libraries(${testname} PRIVATE sph_gpu GTest::gtest_main)
+    # timestep.cu includes sph/ts_global.hpp, which includes <mpi.h>; sph itself does not carry the MPI
+    # include path or link flags, so the test target has to (same as main/test). These tests only exercise
+    # the GPU device kernels: computeTimestep is not called here, it is reached through the propagators.
+    target_include_directories(${testname} PRIVATE ${MPI_CXX_INCLUDE_PATH} ${CSTONE_DIR} ${PROJECT_SOURCE_DIR}/include)
+    target_link_libraries(${testname} PRIVATE sph_gpu ${MPI_CXX_LIBRARIES} GTest::gtest_main)
     # the timestep guard tests use cstone GPU primitives (minMax, DeviceVector)
     if (TARGET cstone_gpu)
         target_link_libraries(${testname} PRIVATE cstone_gpu)

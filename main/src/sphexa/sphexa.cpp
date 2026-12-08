@@ -32,6 +32,7 @@
  * @author Sebastian Keller <sebastian.f.keller@gmail.com>
  */
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -114,6 +115,25 @@ int main(int argc, char** argv)
     const bool               disableNeighborLists = parser.exists("--disable-neighbor-lists");
     const double             nonFluidFrac         = parser.get("--nonfluid-frac", 0.0);
     const bool               nonFluidContiguous   = parser.exists("--nonfluid-contiguous");
+
+    //! @brief validate the non-fluid fraction in the driver, rank-uniformly (every rank parses the same command
+    //! line), instead of relying on the guards inside markNonFluidFraction: those are only reached when classes
+    //! are actually marked, so NaN (std::stod accepts "nan") and negative values would silently behave like
+    //! "option absent" and a malformed request would go unreported on a restart that keeps restored classes.
+    //! The feasibility rule for a fraction > 0.5 without --nonfluid-contiguous is deliberately left to
+    //! markNonFluidFraction: it must only fire when the fraction is actually marked, otherwise a restart whose
+    //! restored ptype already encodes such a persisted fraction would abort without marking anything.
+    if (std::isnan(nonFluidFrac) || nonFluidFrac < 0.0 || nonFluidFrac > 1.0)
+    {
+        throw std::runtime_error("--nonfluid-frac must be in [0, 1], got " + std::to_string(nonFluidFrac) + "\n");
+    }
+    //! --nonfluid-contiguous only modifies how a fraction is marked, it has no effect on its own. Requiring an
+    //! explicit fraction here also keeps a restart from silently switching the (persisted) fraction to the
+    //! contiguous rule.
+    if (nonFluidContiguous && nonFluidFrac <= 0.0)
+    {
+        throw std::runtime_error("--nonfluid-contiguous requires an explicit --nonfluid-frac\n");
+    }
 
     std::ofstream nullOutput("/dev/null");
     std::ostream& output = (quiet || rank) ? nullOutput : std::cout;
@@ -330,12 +350,13 @@ void printHelp(char* name, int rank)
                 \t for finding particle-particle interactions\n\n");
 
         printf("\t--nonfluid-frac F \t Mark fraction F of the particles as non-fluid (gravity-only).\n\
-                \t Per-init option, persisted with the IC. A restart keeps the ptype of the input dump: with\n\
-                \t non-fluid particles present the fraction is not re-applied and a different --nonfluid-frac\n\
-                \t is rejected; dumps without ptype are marked from scratch.\n\
-                \t [0:0.5], or [0:1] with --nonfluid-contiguous. [default 0]\n\n");
+                \t Per-init option, persisted with the IC. A restart keeps the ptype provided by the input\n\
+                \t dump: if the dump contains the ptype dataset, --nonfluid-frac is ignored (the stored\n\
+                \t classes are kept, even if they are all fluid) and a different persisted fraction is\n\
+                \t rejected; dumps without ptype are marked from scratch.\n\
+                \t Valid range [0:0.5], or [0:1] with --nonfluid-contiguous. [default 0]\n\n");
 
         printf("\t--nonfluid-contiguous \t Use contiguous selection (ids < F*Ntotal) with --nonfluid-frac instead\n\
-                \t of the spread rule; can empty a rank. Temporary test-only option.\n\n");
+                \t of the spread rule; can empty a rank. Requires --nonfluid-frac. Temporary test-only option.\n\n");
     }
 }
