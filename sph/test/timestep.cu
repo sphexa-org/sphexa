@@ -171,8 +171,8 @@ TEST(TimestepGpu, RhoTimestepZeroDivv)
 TEST(TimestepGpu, RhoTimestepNaNPropagates)
 {
     sphexa::ParticlesData<cstone::execution::Gpu> d;
-    const auto nan = std::numeric_limits<float>::quiet_NaN();
-    d.divv         = std::vector<float>{100, nan, 101};
+    const auto                                    nan = std::numeric_limits<float>::quiet_NaN();
+    d.divv                                            = std::vector<float>{100, nan, 101};
 
     auto dt = rhoTimestep(0, d.divv.size(), d);
     EXPECT_TRUE(std::isnan(dt));
@@ -220,8 +220,8 @@ TEST(TimestepGpu, MinMaxEmptyRange)
 TEST(TimestepGpu, RhoTimestepInfPropagates)
 {
     sphexa::ParticlesData<cstone::execution::Gpu> d;
-    const auto inf = std::numeric_limits<float>::infinity();
-    d.divv         = std::vector<float>{100, inf, 101};
+    const auto                                    inf = std::numeric_limits<float>::infinity();
+    d.divv                                            = std::vector<float>{100, inf, 101};
 
     auto dt = rhoTimestep(0, d.divv.size(), d);
     EXPECT_TRUE(std::isnan(dt));
@@ -231,7 +231,7 @@ TEST(TimestepGpu, RhoTimestepInfPropagates)
 //! the broken input into the unconstrained +inf timestep
 TEST(TimestepGpu, AccelerationTimestepNaNPropagates)
 {
-    using T = double;
+    using T                     = double;
     thrust::device_vector<T> ax = std::vector<T>{0.0, 0.0, 1.0};
     thrust::device_vector<T> ay(3, T{0});
     thrust::device_vector<T> az(3, T{0});

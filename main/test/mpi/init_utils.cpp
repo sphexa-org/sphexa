@@ -183,4 +183,3 @@ TEST(InitUtilsMpi, applyNonFluidFractionMarks)
         EXPECT_EQ(simData.hydro.ptype[i], (simData.hydro.id[i] % 2 == 0) ? 1 : 0);
     }
 }
-

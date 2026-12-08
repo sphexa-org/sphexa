@@ -216,8 +216,9 @@ template<class T>
 T maxAbsNaN(execution::Gpu exec, const T* first, const T* last)
 {
     if (first == last) { return T(0); }
-    return thrust::transform_reduce(thrustExecPolicy(exec), first, last,
-                                    [] HOST_DEVICE_FUN(const T v) { return v < T(0) ? -v : v; }, T(0), MaxAbsNaN<T>{});
+    return thrust::transform_reduce(
+        thrustExecPolicy(exec), first, last, [] HOST_DEVICE_FUN(const T v) { return v < T(0) ? -v : v; }, T(0),
+        MaxAbsNaN<T>{});
 }
 
 template float maxAbsNaN(execution::Gpu, const float*, const float*);

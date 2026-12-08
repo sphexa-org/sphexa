@@ -72,8 +72,8 @@ TEST(TimestepCpu, RhoTimestepZeroDivv)
 TEST(TimestepCpu, RhoTimestepNaNPropagates)
 {
     ParticlesData<cstone::execution::Cpu> d;
-    const auto nan = std::numeric_limits<sph::SphTypes::HydroType>::quiet_NaN();
-    d.divv         = std::vector<sph::SphTypes::HydroType>{100, nan, 101};
+    const auto                            nan = std::numeric_limits<sph::SphTypes::HydroType>::quiet_NaN();
+    d.divv                                    = std::vector<sph::SphTypes::HydroType>{100, nan, 101};
 
     auto dt = sph::rhoTimestep(0, d.divv.size(), d);
     EXPECT_TRUE(std::isnan(dt));
@@ -84,8 +84,8 @@ TEST(TimestepCpu, RhoTimestepNaNPropagates)
 TEST(TimestepCpu, RhoTimestepInfPropagates)
 {
     ParticlesData<cstone::execution::Cpu> d;
-    const auto inf = std::numeric_limits<sph::SphTypes::HydroType>::infinity();
-    d.divv         = std::vector<sph::SphTypes::HydroType>{100, inf, 101};
+    const auto                            inf = std::numeric_limits<sph::SphTypes::HydroType>::infinity();
+    d.divv                                    = std::vector<sph::SphTypes::HydroType>{100, inf, 101};
 
     auto dt = sph::rhoTimestep(0, d.divv.size(), d);
     EXPECT_TRUE(std::isnan(dt));
@@ -111,10 +111,10 @@ TEST(TimestepCpu, AccelerationTimestepNaNPropagates)
 {
     ParticlesData<cstone::execution::Cpu> d;
     using Hyd = sph::SphTypes::HydroType;
-    d.ax = std::vector<Hyd>{0, 0, 1};
-    d.ay = std::vector<Hyd>{0, 0, 0};
-    d.az = std::vector<Hyd>{0, 0, 0};
-    d.h  = std::vector<Hyd>{0.1f, 0.1f, 0.1f};
+    d.ax      = std::vector<Hyd>{0, 0, 1};
+    d.ay      = std::vector<Hyd>{0, 0, 0};
+    d.az      = std::vector<Hyd>{0, 0, 0};
+    d.h       = std::vector<Hyd>{0.1f, 0.1f, 0.1f};
 
     // slot 0 (zero acceleration -> +inf) must not mask the NaN in slot 1
     d.ax[1] = std::numeric_limits<Hyd>::quiet_NaN();

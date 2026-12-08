@@ -43,8 +43,7 @@ TEST(Primitives, minMaxDegenerateInfiniteRangeCpu)
     EXPECT_EQ(plusMax, inf);
 
     std::vector<double> onlyMinusInf{-inf, -inf, -inf};
-    auto [minusMin, minusMax] =
-        minMax(execution::cpu, onlyMinusInf.data(), onlyMinusInf.data() + onlyMinusInf.size());
+    auto [minusMin, minusMax] = minMax(execution::cpu, onlyMinusInf.data(), onlyMinusInf.data() + onlyMinusInf.size());
     EXPECT_EQ(minusMin, -inf);
     EXPECT_EQ(minusMax, -inf);
 

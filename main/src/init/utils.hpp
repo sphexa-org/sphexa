@@ -220,8 +220,7 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
     if (d.ptype.size() != d.id.size())
     {
         throw std::runtime_error("markNonFluidFraction: ptype has " + std::to_string(d.ptype.size()) +
-                                 " entries, but there are " + std::to_string(d.id.size()) +
-                                 " particles\n");
+                                 " entries, but there are " + std::to_string(d.id.size()) + " particles\n");
     }
 
     size_t                localCount = d.id.size();
@@ -256,10 +255,9 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
     }
     else
     {
-        constexpr uint64_t u64Max = std::numeric_limits<uint64_t>::max();
+        constexpr uint64_t u64Max  = std::numeric_limits<uint64_t>::max();
         double             invFrac = 1.0 / frac;
-        uint64_t           stride =
-            invFrac >= static_cast<double>(u64Max) ? u64Max : static_cast<uint64_t>(invFrac + 0.5);
+        uint64_t stride = invFrac >= static_cast<double>(u64Max) ? u64Max : static_cast<uint64_t>(invFrac + 0.5);
         for (size_t i = 0; i < localCount; ++i)
         {
             if ((idHost[i] & idOrdinalMask) % stride == 0) { ptypeHost[i] = 1; }
@@ -274,13 +272,10 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
             if (not std::isfinite(hMin) || not std::isfinite(hMax) || hMin <= 0) { localInvalid = 1; }
         }
 
-        int globalInvalid = localInvalid;
+        int globalInvalid  = localInvalid;
         int mpiInitialized = 0;
         MPI_Initialized(&mpiInitialized);
-        if (mpiInitialized)
-        {
-            MPI_Allreduce(&localInvalid, &globalInvalid, 1, MPI_INT, MPI_MAX, comm);
-        }
+        if (mpiInitialized) { MPI_Allreduce(&localInvalid, &globalInvalid, 1, MPI_INT, MPI_MAX, comm); }
         if (globalInvalid)
         {
             throw std::runtime_error("markNonFluidFraction: IC smoothing lengths are not finite/positive\n");

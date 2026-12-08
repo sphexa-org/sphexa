@@ -309,7 +309,7 @@ public:
     {
         closeStep();
         firstIndex_ = lastIndex_ = localCount_ = globalCount_ = 0;
-        h5File_     = fileutils::openH5Part(path, H5_O_RDWR, comm_);
+        h5File_                                               = fileutils::openH5Part(path, H5_O_RDWR, comm_);
 
         if (H5GetNumSteps(h5File_) == 0) { return; }
 
@@ -448,9 +448,9 @@ private:
     int      rank_{0};
     MPI_Comm comm_;
 
-    int64_t     firstIndex_{0}, lastIndex_{0};
-    int64_t     localCount_{0};
-    int64_t     globalCount_{0};
+    int64_t firstIndex_{0}, lastIndex_{0};
+    int64_t localCount_{0};
+    int64_t globalCount_{0};
 
     h5_file_t h5File_;
 };

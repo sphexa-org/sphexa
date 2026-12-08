@@ -53,23 +53,14 @@ using cstone::LocalIndex;
  *
  * @param workspace  scratch of length >= n, holds the exclusive scan of the non-fluid flags in between
  */
-extern void stablePartition(cstone::execution::Gpu exec,
-                            const uint8_t* ptype,
-                            LocalIndex n,
-                            LocalIndex nFluid,
-                            LocalIndex* ordering,
-                            LocalIndex* orderingInv,
-                            unsigned* workspace);
+extern void stablePartition(cstone::execution::Gpu exec, const uint8_t* ptype, LocalIndex n, LocalIndex nFluid,
+                            LocalIndex* ordering, LocalIndex* orderingInv, unsigned* workspace);
 
 //! @brief computeFluidLayout for GPU buffers, see the CPU version in ptypes.hpp for the contract
 //!
 //! Instantiated in ptypes_gpu.cu for DeviceVector + std::vector output buffers.
 template<class AccVector, class HostVector>
-extern void computeFluidLayout(cstone::execution::Gpu exec,
-                               std::span<const LocalIndex> layout,
-                               const uint8_t* ptype,
-                               AccVector& fluidLayoutAcc,
-                               HostVector& fluidLayoutHost,
-                               double growthRate);
+extern void computeFluidLayout(cstone::execution::Gpu exec, std::span<const LocalIndex> layout, const uint8_t* ptype,
+                               AccVector& fluidLayoutAcc, HostVector& fluidLayoutHost, double growthRate);
 
 } // namespace sph

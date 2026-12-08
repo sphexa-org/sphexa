@@ -62,7 +62,7 @@ void restoreDataset(IFileReader* reader, Dataset& d)
     d.resize(reader->localNumParticles());
 
     auto fieldPointers = d.data();
-    auto datasetNames = reader->datasetNames();
+    auto datasetNames  = reader->datasetNames();
 
     for (size_t i = 0; i < fieldPointers.size(); ++i)
     {
@@ -317,10 +317,7 @@ public:
                 }
                 d.ptype = std::move(outTmp);
             }
-            else
-            {
-                cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0);
-            }
+            else { cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0); }
         }
         cstone::scale(d.exec, d.vx.data(), d.vx.data() + d.vx.size(), d.x_m1.data(), d.minDt);
         cstone::scale(d.exec, d.vy.data(), d.vy.data() + d.vy.size(), d.y_m1.data(), d.minDt);

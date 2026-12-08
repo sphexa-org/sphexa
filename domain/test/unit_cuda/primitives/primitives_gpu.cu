@@ -53,17 +53,17 @@ TEST(PrimitivesGpu, MaxAbsNaN)
     EXPECT_EQ(maxAbsNaN(stream.exec(), raw_pointer_cast(empty.data()), raw_pointer_cast(empty.data())), 0.0);
 
     thrust::device_vector<double> finite = std::vector<double>{1., -5., 3.};
-    EXPECT_EQ(maxAbsNaN(stream.exec(), raw_pointer_cast(finite.data()),
-                        raw_pointer_cast(finite.data()) + finite.size()),
-              5.0);
+    EXPECT_EQ(
+        maxAbsNaN(stream.exec(), raw_pointer_cast(finite.data()), raw_pointer_cast(finite.data()) + finite.size()),
+        5.0);
 
     thrust::device_vector<double> withNaN = std::vector<double>{1., std::numeric_limits<double>::quiet_NaN(), 3.};
-    EXPECT_TRUE(std::isnan(maxAbsNaN(stream.exec(), raw_pointer_cast(withNaN.data()),
-                                     raw_pointer_cast(withNaN.data()) + withNaN.size())));
+    EXPECT_TRUE(std::isnan(
+        maxAbsNaN(stream.exec(), raw_pointer_cast(withNaN.data()), raw_pointer_cast(withNaN.data()) + withNaN.size())));
 
     thrust::device_vector<double> withInf = std::vector<double>{1., std::numeric_limits<double>::infinity(), 3.};
-    EXPECT_TRUE(std::isnan(maxAbsNaN(stream.exec(), raw_pointer_cast(withInf.data()),
-                                     raw_pointer_cast(withInf.data()) + withInf.size())));
+    EXPECT_TRUE(std::isnan(
+        maxAbsNaN(stream.exec(), raw_pointer_cast(withInf.data()), raw_pointer_cast(withInf.data()) + withInf.size())));
 }
 
 TEST(PrimitivesGpu, MinMaxDegenerateInfiniteRange)

@@ -72,8 +72,8 @@ auto accelerationTimestep(size_t first, size_t last, const Dataset& d)
             cstone::Vec3<T> A      = {d.ax[i], d.ay[i], d.az[i]};
             T               norm2A = norm2(A);
             T               h2A2   = d.h[i] * d.h[i] / norm2A;
-            anyNonFinite = anyNonFinite || not std::isfinite(norm2A) || std::isnan(h2A2);
-            minH2_A2     = std::min(minH2_A2, h2A2);
+            anyNonFinite           = anyNonFinite || not std::isfinite(norm2A) || std::isnan(h2A2);
+            minH2_A2               = std::min(minH2_A2, h2A2);
         }
         if (anyNonFinite) { minH2_A2 = std::numeric_limits<T>::quiet_NaN(); }
     }
@@ -99,8 +99,8 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
         //! a single pass over the range: max|divv| with NaN propagation. A NaN that is not an extremum is
         //! invisible to a min/max reduction (all comparisons with NaN are false), so the NaN scan has to be
         //! part of the same reduction rather than a separate hasNaN pass.
-        maxAbsDivv = cstone::maxAbsNaN(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first,
-                                       rawPtr(d.divv) + last);
+        maxAbsDivv =
+            cstone::maxAbsNaN(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last);
     }
     else
     {
@@ -113,7 +113,7 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
 #pragma omp parallel for reduction(max : maxAbsDivv) reduction(|| : anyNonFinite)
         for (size_t i = first; i < last; ++i)
         {
-            maxAbsDivv = std::max(maxAbsDivv, std::abs(d.divv[i]));
+            maxAbsDivv   = std::max(maxAbsDivv, std::abs(d.divv[i]));
             anyNonFinite = anyNonFinite || not std::isfinite(d.divv[i]);
         }
         if (anyNonFinite) { maxAbsDivv = std::numeric_limits<T>::quiet_NaN(); }

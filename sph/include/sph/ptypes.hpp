@@ -61,13 +61,8 @@ using cstone::TreeNodeIndex;
  * @param[out] orderingInv  inverse of @p ordering, length n
  * @param[-]   workspace    scratch of length >= n, only used by the GPU path
  */
-inline void stablePartition(cstone::execution::Cpu,
-                            const uint8_t* ptype,
-                            LocalIndex n,
-                            LocalIndex nFluid,
-                            LocalIndex* ordering,
-                            LocalIndex* orderingInv,
-                            unsigned* /*workspace*/)
+inline void stablePartition(cstone::execution::Cpu, const uint8_t* ptype, LocalIndex n, LocalIndex nFluid,
+                            LocalIndex* ordering, LocalIndex* orderingInv, unsigned* /*workspace*/)
 {
     // LocalIndex is unsigned, so a negative nFluid arrives as a huge value and is rejected here as well.
     // The cheap host-side checks (range, pointers) are release-active on both CPU and GPU; the exact
@@ -99,8 +94,8 @@ inline void stablePartition(cstone::execution::Cpu,
         // subsequent gathers would use them as source indices. Callers must pass the exact fluid count.
         if (dest < n)
         {
-            ordering[dest]   = i;
-            orderingInv[i]   = dest;
+            ordering[dest] = i;
+            orderingInv[i] = dest;
         }
     }
 }
@@ -120,12 +115,8 @@ inline void stablePartition(cstone::execution::Cpu,
  * @param[in]    growthRate       buffer growth rate used for (re)allocation
  */
 template<class AccVector, class HostVector>
-void computeFluidLayout(cstone::execution::Cpu,
-                        std::span<const LocalIndex> layout,
-                        const uint8_t* ptype,
-                        AccVector& fluidLayoutAcc,
-                        HostVector& fluidLayoutHost,
-                        double growthRate)
+void computeFluidLayout(cstone::execution::Cpu, std::span<const LocalIndex> layout, const uint8_t* ptype,
+                        AccVector& fluidLayoutAcc, HostVector& fluidLayoutHost, double growthRate)
 {
     TreeNodeIndex numLeafNodes = TreeNodeIndex(layout.size()) - 1;
     //! release-active guard: an empty layout has no leaf nodes, and the loop below would write

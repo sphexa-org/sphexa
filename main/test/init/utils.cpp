@@ -141,4 +141,3 @@ TEST(NonFluidFraction, emptyRankWithPtype)
     EXPECT_TRUE(d.ptype.empty());
     EXPECT_NO_THROW(markNonFluidFraction(d, 0.25));
 }
-

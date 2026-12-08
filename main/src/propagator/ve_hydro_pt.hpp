@@ -322,7 +322,7 @@ public:
         //! the host-side Halos::exchangeRequests interface and the startCell/endCell offsets below;
         //! it is not an avoidable round-trip.
         sph::computeFluidLayout(domain.exec(), domain.layout(), cstone::rawPtr(d.ptype), fluidLayoutAcc_,
-                                   fluidLayoutHost_, d.getAllocGrowthRate());
+                                fluidLayoutHost_, d.getAllocGrowthRate());
         size_t nFluid = fluidLayoutHost_.back();
 
         size_t fluidFirst = fluidLayoutHost_[domain.startCell()];
@@ -669,10 +669,7 @@ private:
     {
         auto& d = simData.hydro;
         if (not iadTrioRequested_ || first >= last) { return; }
-        if (d.ptype.size() < last || d.divv.size() < last || d.curlv.size() < last || d.gradh.size() < last)
-        {
-            return;
-        }
+        if (d.ptype.size() < last || d.divv.size() < last || d.curlv.size() < last || d.gradh.size() < last) { return; }
 
         if constexpr (cstone::execution::HaveGpu<Acc>{})
         {
@@ -681,10 +678,10 @@ private:
         }
         else
         {
-            const auto* ptype  = d.ptype.data();
-            auto*       divv   = d.divv.data();
-            auto*       curlv  = d.curlv.data();
-            auto*       gradh  = d.gradh.data();
+            const auto* ptype = d.ptype.data();
+            auto*       divv  = d.divv.data();
+            auto*       curlv = d.curlv.data();
+            auto*       gradh = d.gradh.data();
 #pragma omp parallel for schedule(static)
             for (size_t i = first; i < last; ++i)
             {
@@ -748,8 +745,8 @@ private:
         //! device ptype in the same sync, so the exact nFluid-vs-ptype check is debug-only (both in
         //! sph/ptypes.hpp and sph/ptypes_gpu.cu) and costs nothing on the per-step path in release builds.
         sph::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), bufSize, nFluid, cstone::rawPtr(ordering_),
-                                cstone::rawPtr(orderingInv_),
-                                reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
+                             cstone::rawPtr(orderingInv_),
+                             reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
 
         applyPartition_(domain, simData);
     }

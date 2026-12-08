@@ -50,7 +50,7 @@ using GpuDataset = ParticlesData<cstone::execution::Gpu>;
 template<class Dataset>
 void setupIdsAndHs(Dataset& d, size_t numParticles)
 {
-    std::vector<uint64_t>                  ids(numParticles);
+    std::vector<uint64_t>                    ids(numParticles);
     std::vector<typename Dataset::HydroType> hs(numParticles, 0.1);
     for (size_t i = 0; i < numParticles; ++i)
     {
@@ -109,4 +109,3 @@ TEST(NonFluidFractionGpu, emptyRankWithPtype)
     EXPECT_TRUE(d.ptype.empty());
     EXPECT_NO_THROW(markNonFluidFraction(d, 0.25));
 }
-

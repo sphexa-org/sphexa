@@ -50,12 +50,8 @@ __global__ void nonFluidFlagsKernel(const uint8_t* ptype, LocalIndex n, unsigned
     if (tid < n) { flags[tid] = (ptype[tid] != 0); }
 }
 
-__global__ void stablePartitionKernel(const uint8_t* ptype,
-                                      LocalIndex n,
-                                      LocalIndex nFluid,
-                                      const unsigned* nonFluidScan,
-                                      LocalIndex* ordering,
-                                      LocalIndex* orderingInv)
+__global__ void stablePartitionKernel(const uint8_t* ptype, LocalIndex n, LocalIndex nFluid,
+                                      const unsigned* nonFluidScan, LocalIndex* ordering, LocalIndex* orderingInv)
 {
     LocalIndex tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < n)
@@ -73,13 +69,8 @@ __global__ void stablePartitionKernel(const uint8_t* ptype,
     }
 }
 
-void stablePartition(cstone::execution::Gpu exec,
-                     const uint8_t* ptype,
-                     LocalIndex n,
-                     LocalIndex nFluid,
-                     LocalIndex* ordering,
-                     LocalIndex* orderingInv,
-                     unsigned* workspace)
+void stablePartition(cstone::execution::Gpu exec, const uint8_t* ptype, LocalIndex n, LocalIndex nFluid,
+                     LocalIndex* ordering, LocalIndex* orderingInv, unsigned* workspace)
 {
     // LocalIndex is unsigned, therefore a negative nFluid arrives as a huge value and is caught here as well.
     // This host-side check only rejects nFluid > n; without a device-to-host reduction it cannot verify that
@@ -128,8 +119,8 @@ void stablePartition(cstone::execution::Gpu exec,
     stablePartitionKernel<<<numBlocks, numThreads, 0, exec>>>(ptype, n, nFluid, workspace, ordering, orderingInv);
 }
 
-__global__ void
-fluidLeafCountsKernel(const LocalIndex* layout, TreeNodeIndex numLeafNodes, const uint8_t* ptype, unsigned* counts)
+__global__ void fluidLeafCountsKernel(const LocalIndex* layout, TreeNodeIndex numLeafNodes, const uint8_t* ptype,
+                                      unsigned* counts)
 {
     TreeNodeIndex tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < numLeafNodes)
@@ -146,12 +137,8 @@ fluidLeafCountsKernel(const LocalIndex* layout, TreeNodeIndex numLeafNodes, cons
 
 //! @brief computeFluidLayout for GPU buffers, see the CPU version in ptypes.hpp for the contract
 template<class AccVector, class HostVector>
-void computeFluidLayout(cstone::execution::Gpu exec,
-                        std::span<const LocalIndex> layout,
-                        const uint8_t* ptype,
-                        AccVector& fluidLayoutAcc,
-                        HostVector& fluidLayoutHost,
-                        double growthRate)
+void computeFluidLayout(cstone::execution::Gpu exec, std::span<const LocalIndex> layout, const uint8_t* ptype,
+                        AccVector& fluidLayoutAcc, HostVector& fluidLayoutHost, double growthRate)
 {
     TreeNodeIndex numLeafNodes = TreeNodeIndex(layout.size()) - 1;
     //! release-active guard, see the CPU variant: an empty layout would launch a zero-block kernel
@@ -171,11 +158,7 @@ void computeFluidLayout(cstone::execution::Gpu exec,
     cstone::syncGpu(exec);
 }
 
-template void computeFluidLayout(cstone::execution::Gpu,
-                                 std::span<const LocalIndex>,
-                                 const uint8_t*,
-                                 DeviceVector<LocalIndex>&,
-                                 std::vector<LocalIndex>&,
-                                 double);
+template void computeFluidLayout(cstone::execution::Gpu, std::span<const LocalIndex>, const uint8_t*,
+                                 DeviceVector<LocalIndex>&, std::vector<LocalIndex>&, double);
 
 } // namespace sph

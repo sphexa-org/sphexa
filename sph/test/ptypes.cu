@@ -47,20 +47,18 @@ namespace
 
 //! @brief gathering with the ordering (resident on device) must place the fluid elements at [0:nFluid)
 //!        in original order
-void checkGpuGather(execution::Gpu exec,
-                    const std::vector<uint8_t>& ptype,
-                    const std::vector<LocalIndex>& ordering,
+void checkGpuGather(execution::Gpu exec, const std::vector<uint8_t>& ptype, const std::vector<LocalIndex>& ordering,
                     LocalIndex nFluid)
 {
-    LocalIndex n = LocalIndex(ptype.size());
+    LocalIndex          n = LocalIndex(ptype.size());
     std::vector<double> src(n);
     for (LocalIndex i = 0; i < n; ++i)
     {
         src[i] = 0.5 * i;
     }
 
-    DeviceVector<double> d_src          = src;
-    DeviceVector<double> d_dst          = std::vector<double>(n, 0.0);
+    DeviceVector<double>     d_src      = src;
+    DeviceVector<double>     d_dst      = std::vector<double>(n, 0.0);
     DeviceVector<LocalIndex> d_ordering = ordering;
     gather(exec, std::span<const LocalIndex>(rawPtr(d_ordering), n), rawPtr(d_src), rawPtr(d_dst));
     syncGpu(exec);
@@ -71,13 +69,13 @@ void checkGpuGather(execution::Gpu exec,
 void checkGpuPartition(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
 {
     StreamHolder stream;
-    auto exec = stream.exec();
+    auto         exec = stream.exec();
 
-    LocalIndex n                        = LocalIndex(ptype.size());
-    DeviceVector<uint8_t> d_ptype       = ptype;
-    DeviceVector<LocalIndex> d_ordering = std::vector<LocalIndex>(n, LocalIndex(-1));
-    DeviceVector<LocalIndex> d_orderInv = std::vector<LocalIndex>(n, LocalIndex(-1));
-    DeviceVector<unsigned> d_workspace  = std::vector<unsigned>(n, 0u);
+    LocalIndex               n           = LocalIndex(ptype.size());
+    DeviceVector<uint8_t>    d_ptype     = ptype;
+    DeviceVector<LocalIndex> d_ordering  = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<LocalIndex> d_orderInv  = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<unsigned>   d_workspace = std::vector<unsigned>(n, 0u);
 
     stablePartition(exec, rawPtr(d_ptype), n, nFluid, rawPtr(d_ordering), rawPtr(d_orderInv), rawPtr(d_workspace));
     syncGpu(exec);
@@ -94,13 +92,13 @@ void checkGpuPartition(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
 void expectGpuPartitionThrows(const std::vector<uint8_t>& ptype, LocalIndex nFluid)
 {
     StreamHolder stream;
-    auto exec = stream.exec();
+    auto         exec = stream.exec();
 
-    LocalIndex n                        = LocalIndex(ptype.size());
-    DeviceVector<uint8_t> d_ptype       = ptype;
-    DeviceVector<LocalIndex> d_ordering = std::vector<LocalIndex>(n, LocalIndex(-1));
-    DeviceVector<LocalIndex> d_orderInv = std::vector<LocalIndex>(n, LocalIndex(-1));
-    DeviceVector<unsigned> d_workspace  = std::vector<unsigned>(n, 0u);
+    LocalIndex               n           = LocalIndex(ptype.size());
+    DeviceVector<uint8_t>    d_ptype     = ptype;
+    DeviceVector<LocalIndex> d_ordering  = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<LocalIndex> d_orderInv  = std::vector<LocalIndex>(n, LocalIndex(-1));
+    DeviceVector<unsigned>   d_workspace = std::vector<unsigned>(n, 0u);
 
     EXPECT_THROW(
         stablePartition(exec, rawPtr(d_ptype), n, nFluid, rawPtr(d_ordering), rawPtr(d_orderInv), rawPtr(d_workspace)),
@@ -125,9 +123,9 @@ TEST(StablePartitionGpu, randomized)
     // n grows up to 1024, i.e. up to four 256-thread blocks: exercises the multi-block launch path
     for (int rep = 0; rep < 32; ++rep)
     {
-        LocalIndex n = LocalIndex(1 + rep * 33);
+        LocalIndex           n = LocalIndex(1 + rep * 33);
         std::vector<uint8_t> ptype;
-        LocalIndex nFluid = randomFlags(gen, n, ptype);
+        LocalIndex           nFluid = randomFlags(gen, n, ptype);
         checkGpuPartition(ptype, nFluid);
     }
 }
@@ -138,10 +136,10 @@ TEST(StablePartitionGpu, blockBoundaries)
 {
     for (LocalIndex n : {255, 256, 257, 1024})
     {
-        unsigned seed = unsigned(n); // deterministic seed per size
-        std::mt19937 gen(seed);
+        unsigned             seed = unsigned(n); // deterministic seed per size
+        std::mt19937         gen(seed);
         std::vector<uint8_t> ptype;
-        LocalIndex nFluid = randomFlags(gen, n, ptype);
+        LocalIndex           nFluid = randomFlags(gen, n, ptype);
         checkGpuPartition(ptype, nFluid);
 
         checkGpuPartition(std::vector<uint8_t>(n, 0), n); // all fluid
@@ -175,7 +173,7 @@ TEST(StablePartitionGpu, inconsistentFluidCountThrows)
 TEST(StablePartitionGpu, zeroLengthIsNoOp)
 {
     StreamHolder stream;
-    auto exec = stream.exec();
+    auto         exec = stream.exec();
 
     EXPECT_NO_THROW(stablePartition(exec, nullptr, 0, 0, nullptr, nullptr, nullptr));
 }
@@ -183,16 +181,16 @@ TEST(StablePartitionGpu, zeroLengthIsNoOp)
 TEST(FluidLayoutGpu, bruteForce)
 {
     StreamHolder stream;
-    auto exec = stream.exec();
+    auto         exec = stream.exec();
 
     std::vector<LocalIndex> layout{0, 4, 4, 7, 12, 15};
-    std::vector<uint8_t> ptype{0, 2, 0, 0, 1, 0, 0, 3, 0, 0, 0, 1, 0, 0, 5};
+    std::vector<uint8_t>    ptype{0, 2, 0, 0, 1, 0, 0, 3, 0, 0, 0, 1, 0, 0, 5};
 
     DeviceVector<LocalIndex> d_layout = layout;
-    DeviceVector<uint8_t> d_ptype     = ptype;
+    DeviceVector<uint8_t>    d_ptype  = ptype;
 
     DeviceVector<LocalIndex> fluidLayoutAcc;
-    std::vector<LocalIndex> fluidLayoutHost;
+    std::vector<LocalIndex>  fluidLayoutHost;
     computeFluidLayout(exec, std::span<const LocalIndex>(rawPtr(d_layout), d_layout.size()), rawPtr(d_ptype),
                        fluidLayoutAcc, fluidLayoutHost, 1.0);
 
@@ -206,16 +204,16 @@ TEST(FluidLayoutGpu, bruteForce)
 TEST(FluidLayoutGpu, allFluidEqualsLayout)
 {
     StreamHolder stream;
-    auto exec = stream.exec();
+    auto         exec = stream.exec();
 
     std::vector<LocalIndex> layout{0, 2, 5, 5, 9};
-    std::vector<uint8_t> ptype(9, 0);
+    std::vector<uint8_t>    ptype(9, 0);
 
     DeviceVector<LocalIndex> d_layout = layout;
-    DeviceVector<uint8_t> d_ptype     = ptype;
+    DeviceVector<uint8_t>    d_ptype  = ptype;
 
     DeviceVector<LocalIndex> fluidLayoutAcc;
-    std::vector<LocalIndex> fluidLayoutHost;
+    std::vector<LocalIndex>  fluidLayoutHost;
     computeFluidLayout(exec, std::span<const LocalIndex>(rawPtr(d_layout), d_layout.size()), rawPtr(d_ptype),
                        fluidLayoutAcc, fluidLayoutHost, 1.0);
 

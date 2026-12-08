@@ -25,10 +25,8 @@ namespace sph
 using cstone::LocalIndex;
 
 //! @brief check both permutations for consistency: written everywhere, inverse of each other
-inline void checkPermutations(const std::vector<uint8_t>& ptype,
-                              const std::vector<LocalIndex>& ordering,
-                              const std::vector<LocalIndex>& orderingInv,
-                              LocalIndex nFluid)
+inline void checkPermutations(const std::vector<uint8_t>& ptype, const std::vector<LocalIndex>& ordering,
+                              const std::vector<LocalIndex>& orderingInv, LocalIndex nFluid)
 {
     LocalIndex n = LocalIndex(ptype.size());
 
@@ -47,8 +45,8 @@ inline void checkPermutations(const std::vector<uint8_t>& ptype,
 }
 
 //! @brief check stability: fluid and non-fluid elements keep their relative order
-inline void
-checkStability(const std::vector<uint8_t>& ptype, const std::vector<LocalIndex>& ordering, LocalIndex nFluid)
+inline void checkStability(const std::vector<uint8_t>& ptype, const std::vector<LocalIndex>& ordering,
+                           LocalIndex nFluid)
 {
     LocalIndex n = LocalIndex(ptype.size());
 
@@ -71,10 +69,8 @@ checkStability(const std::vector<uint8_t>& ptype, const std::vector<LocalIndex>&
 
 //! @brief host-side gather verification: dst[i] == src[ordering[i]] and fluid elements land
 //!        at [0:nFluid) in original order
-inline void checkGatherResult(const std::vector<uint8_t>& ptype,
-                              const std::vector<double>& src,
-                              const std::vector<double>& dst,
-                              const std::vector<LocalIndex>& ordering,
+inline void checkGatherResult(const std::vector<uint8_t>& ptype, const std::vector<double>& src,
+                              const std::vector<double>& dst, const std::vector<LocalIndex>& ordering,
                               LocalIndex nFluid)
 {
     ASSERT_EQ(src.size(), ptype.size());
