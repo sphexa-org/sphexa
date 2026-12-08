@@ -25,7 +25,7 @@ add_test(NAME ${testname} COMMAND ${testname})
 install(TARGETS ${testname} RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR}/main)
 unset(testname)
 
-if (SPH_EXA_WITH_CUDA AND SPH_EXA_WITH_H5HUT)
+if (SPH_EXA_WITH_CUDA)
     set(testname frontend_units_cuda)
     add_executable(${testname}
             init/utils_gpu.cu

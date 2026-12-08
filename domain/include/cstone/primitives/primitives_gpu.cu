@@ -203,25 +203,13 @@ template std::tuple<double, double> minMax(execution::Gpu, const double*, const 
 template std::tuple<float, float> minMax(execution::Gpu, const float*, const float*);
 template std::tuple<unsigned, unsigned> minMax(execution::Gpu, const unsigned*, const unsigned*);
 
-template<class T>
-bool hasNaN(execution::Gpu exec, const T* first, const T* last)
-{
-    if (first == last) { return false; }
-    return thrust::count_if(
-               thrustExecPolicy(exec), first, last, [] HOST_DEVICE_FUN(const T value) { return std::isnan(value); }) > 0;
-}
-
-template bool hasNaN(execution::Gpu, const double*, const double*);
-template bool hasNaN(execution::Gpu, const float*, const float*);
-
-//! @brief binary op for maxAbsNaN: NaN always wins, otherwise the larger magnitude
+//! @brief binary op for maxAbsNaN: any non-finite operand wins as NaN, otherwise the larger magnitude
 template<class T>
 struct MaxAbsNaN
 {
     HOST_DEVICE_FUN T operator()(T a, T b) const
     {
-        if (std::isnan(a)) { return a; }
-        if (std::isnan(b)) { return b; }
+        if (not std::isfinite(a) or not std::isfinite(b)) { return std::numeric_limits<T>::quiet_NaN(); }
         return a < b ? b : a;
     }
 };

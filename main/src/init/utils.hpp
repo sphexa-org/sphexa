@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -44,6 +45,7 @@
 #include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/primitives/mpi_wrappers.hpp"
 #include "cstone/sfc/sfc.hpp"
+#include "io/id_tag_utils.hpp"
 #include "io/ifile_io.hpp"
 #include "init/settings.hpp"
 
@@ -177,7 +179,8 @@ void initFieldsAtRest(Dataset& d, double m_part)
  * spreads the marked particles over the whole domain — unlike id < f*N, which for glass ICs (where id
  * follows the global SFC order) would select one spatially contiguous corner chunk. The rule only
  * realizes fractions of the form 1/stride: frac > 0.5 is rejected (stride would round to 1, marking
- * every particle), and very small fractions may undershoot to zero marked particles.
+ * every particle), and very small fractions clamp to stride = UINT64_MAX, which degenerates to marking only
+ * the particle with ordinal id 0, because ids are numbered from 0 (0 % UINT64_MAX == 0).
  *
  * Contiguous selection (contiguous = true): marks exactly the ids < F * Ntotal (F = frac, Ntotal =
  * global particle count). For glass ICs this empties a rank entirely — temporary test-only variant
@@ -248,6 +251,12 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
         std::copy(d.ptype.begin(), d.ptype.end(), ptypeHost.begin());
     }
 
+    //! Ids may carry the tagging bits (runTagging runs before this function) and the IAD regularization
+    //! bit; neither is part of the particle ordinal, so mask them off before the class selection compares
+    //! ids. Without this, a tagged id (>= 2^54) is never < markCount and changes the residue for the spread
+    //! rule.
+    constexpr uint64_t idOrdinalMask = ~(taggingCheckMask | (uint64_t(1) << IDLayout::iadRegBit));
+
     if (contiguous)
     {
         // Ntotal via the same host Allgather as generateParticleIDs; id < F*Ntotal (round-to-nearest).
@@ -261,15 +270,21 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
         uint64_t markCount   = frac * globalCount + 0.5;
         for (size_t i = 0; i < localCount; ++i)
         {
-            if (idHost[i] < markCount) { ptypeHost[i] = 1; }
+            if ((idHost[i] & idOrdinalMask) < markCount) { ptypeHost[i] = 1; }
         }
     }
     else
     {
-        uint64_t stride = 1.0 / frac + 0.5;
+        // Guard the FP->integer conversion: 1/frac overflows uint64 for tiny positive frac (UB). Clamping to
+        // u64Max only prevents the UB, it does not make the rule mark nothing: ordinal id 0 satisfies
+        // 0 % u64Max == 0, so exactly that one particle is marked.
+        constexpr uint64_t u64Max = std::numeric_limits<uint64_t>::max();
+        double             invFrac = 1.0 / frac;
+        uint64_t           stride =
+            invFrac >= static_cast<double>(u64Max) ? u64Max : static_cast<uint64_t>(invFrac + 0.5);
         for (size_t i = 0; i < localCount; ++i)
         {
-            if (idHost[i] % stride == 0) { ptypeHost[i] = 1; }
+            if ((idHost[i] & idOrdinalMask) % stride == 0) { ptypeHost[i] = 1; }
         }
     }
 

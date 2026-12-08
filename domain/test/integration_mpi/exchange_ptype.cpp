@@ -29,6 +29,7 @@
 
 #include "cstone/domain/domain.hpp"
 #include "cstone/tree/cs_util.hpp"
+#include "halo_test_utils.hpp"
 
 using namespace cstone;
 
@@ -124,7 +125,9 @@ void ptypeExchangeCpu(int rank, int numRanks)
     std::vector<T> s1, s2, s3;
     domain.sync(keys, x, y, z, h, std::tuple{}, std::tie(s1, s2, s3));
 
-    ASSERT_EQ(domain.nParticlesWithHalos(), x.size());
+    LocalIndex bufSize = domain.nParticlesWithHalos();
+    ASSERT_TRUE(allRanksTrue(bufSize == x.size()))
+        << "particle count mismatch: " << bufSize << " halo slots for " << x.size() << " particles";
 
     // fill the owned range with the true values; halo slots hold garbage until the exchange
     std::vector<uint8_t> ptype(x.size(), uint8_t(-1));
@@ -167,7 +170,9 @@ void ptypeExchangeGpu(int rank, int numRanks)
     DeviceVector<T> s1, s2, s3;
     domain.sync(d_keys, d_x, d_y, d_z, d_h, std::tuple{}, std::tie(s1, s2, s3));
 
-    ASSERT_EQ(domain.nParticlesWithHalos(), d_x.size());
+    LocalIndex bufSize = domain.nParticlesWithHalos();
+    ASSERT_TRUE(allRanksTrue(bufSize == d_x.size()))
+        << "particle count mismatch: " << bufSize << " halo slots for " << d_x.size() << " particles";
 
     // fill the owned range with the true values; halo slots are overwritten by the exchange
     std::vector<T> xBuf = toHost(d_x);

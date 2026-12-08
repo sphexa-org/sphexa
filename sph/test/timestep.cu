@@ -210,3 +210,33 @@ TEST(TimestepGpu, MinMaxEmptyRange)
     EXPECT_EQ(minV, -1.0);
     EXPECT_EQ(maxV, 3.0);
 }
+
+//! @brief a non-finite divergence is broken input: the fused maxAbsNaN reduction reports it as NaN instead of
+//! letting the infinite value pass as a vanishing timestep
+TEST(TimestepGpu, RhoTimestepInfPropagates)
+{
+    sphexa::ParticlesData<cstone::execution::Gpu> d;
+    const auto inf = std::numeric_limits<float>::infinity();
+    d.divv         = std::vector<float>{100, inf, 101};
+
+    auto dt = rhoTimestep(0, d.divv.size(), d);
+    EXPECT_TRUE(std::isnan(dt));
+}
+
+//! @brief a NaN acceleration must propagate out of the reduction; thrust::minimum drops NaN, which would turn
+//! the broken input into the unconstrained +inf timestep
+TEST(TimestepGpu, AccelerationTimestepNaNPropagates)
+{
+    using T = double;
+    thrust::device_vector<T> ax = std::vector<T>{0.0, 0.0, 1.0};
+    thrust::device_vector<T> ay(3, T{0});
+    thrust::device_vector<T> az(3, T{0});
+    thrust::device_vector<T> h(3, T{0.1});
+
+    // slot 0 is the legitimate zero-acceleration +inf identity and must not mask the NaN in slot 1
+    ax[1] = std::numeric_limits<T>::quiet_NaN();
+    EXPECT_TRUE(std::isnan(accelerationTimestepGPU(0, 3, rawPtr(ax), rawPtr(ay), rawPtr(az), rawPtr(h))));
+
+    ax[1] = std::numeric_limits<T>::infinity();
+    EXPECT_TRUE(std::isnan(accelerationTimestepGPU(0, 3, rawPtr(ax), rawPtr(ay), rawPtr(az), rawPtr(h))));
+}

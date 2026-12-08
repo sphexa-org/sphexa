@@ -35,6 +35,8 @@
 
 #include <algorithm>
 #include <mpi.h>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #ifdef SPH_EXA_PTYPE_GPU_TEST
@@ -122,24 +124,31 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
     computeFluidLayout(execution::cpu, layout, ptype.data(), fluidLayoutAcc, fluidLayoutHost, 1.05);
 
     TreeNodeIndex numLeaves = TreeNodeIndex(layout.size()) - 1;
-    ASSERT_EQ(fluidLayoutHost.size(), std::size_t(numLeaves) + 1);
-    LocalIndex fluidCount = 0;
+    ASSERT_TRUE(allRanksTrue(fluidLayoutHost.size() == std::size_t(numLeaves) + 1))
+        << "fluid layout has the wrong size: " << fluidLayoutHost.size() << " != " << std::size_t(numLeaves) + 1;
+    FirstMismatch layoutMismatch;
+    LocalIndex    fluidCount = 0;
     for (TreeNodeIndex i = 0; i < numLeaves; ++i)
     {
-        ASSERT_EQ(fluidLayoutHost[i], fluidCount) << "leaf " << i;
+        layoutMismatch(fluidLayoutHost[i] == fluidCount, "leaf ", i, ": fluid offset ", fluidLayoutHost[i],
+                       " != brute-force count ", fluidCount);
         for (LocalIndex j = layout[i]; j < layout[i + 1]; ++j)
         {
             if (ptype[j] == 0) { ++fluidCount; }
         }
     }
-    ASSERT_EQ(fluidLayoutHost.back(), fluidCount);
+    layoutMismatch(fluidLayoutHost.back() == fluidCount, "fluid layout end ", fluidLayoutHost.back(),
+                   " != brute-force fluid count ", fluidCount);
     LocalIndex nFluid = fluidCount;
-    ASSERT_EQ(nFluid, LocalIndex(rank == 0 ? 6 : 0));
+    layoutMismatch(nFluid == LocalIndex(rank == 0 ? 6 : 0), "rank ", rank, ": ", nFluid,
+                   " fluid particles, expected ", LocalIndex(rank == 0 ? 6 : 0));
+    ASSERT_TRUE(allRanksTrue(layoutMismatch.ok())) << layoutMismatch.str();
 
     LocalIndex fluidFirst = fluidLayoutHost[setup.startCell(rank)];
     LocalIndex fluidLast  = fluidLayoutHost[setup.endCell(rank)];
-    if (rank == 0) { ASSERT_EQ(fluidLast - fluidFirst, nFluid); }
-    else { ASSERT_EQ(fluidFirst, fluidLast); } // empty owned fluid range on the zero-fluid rank
+    bool rangeOk = (rank == 0) ? (fluidLast - fluidFirst == nFluid) : (fluidFirst == fluidLast);
+    ASSERT_TRUE(allRanksTrue(rangeOk)) << "owned fluid range mismatch on rank " << rank << ": [" << fluidFirst << ":"
+                                        << fluidLast << "), nFluid " << nFluid;
 
     // step 3: fluid halo request exchange — both directions empty on both ranks (rank 1 has no
     // fluid at all, rank 0's halo leaf is non-fluid)
@@ -154,10 +163,13 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
     std::vector<uint64_t> partitionScratch(bufSize);
     stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
                     reinterpret_cast<unsigned*>(partitionScratch.data()));
+    FirstMismatch compactedFluidMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
     {
-        ASSERT_EQ(ptype[ordering[j]], 0) << "compacted slot " << j;
+        compactedFluidMismatch(ptype[ordering[j]] == 0, "compacted slot ", j, " holds ptype ",
+                               int(ptype[ordering[j]]), " instead of fluid");
     }
+    ASSERT_TRUE(allRanksTrue(compactedFluidMismatch.ok())) << compactedFluidMismatch.str();
 
     std::vector<KeyType> keys0      = keys;
     std::vector<T> h0               = h;
@@ -168,12 +180,15 @@ void zeroFluidRankPartitionCpu(int rank, int numRanks)
                  std::tie(partitionScratch));
 
     // the compacted fluid slots hold the fluid particles in their original relative order
+    FirstMismatch compactedMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
     {
-        ASSERT_EQ(keys[j], keys0[ordering[j]]) << "compacted slot " << j;
-        ASSERT_EQ(h[j], h0[ordering[j]]) << "compacted slot " << j;
-        ASSERT_EQ(ptype[j], 0) << "compacted slot " << j;
+        compactedMismatch(keys[j] == keys0[ordering[j]], "compacted slot ", j, ": key ", keys[j], " != ",
+                          keys0[ordering[j]]);
+        compactedMismatch(h[j] == h0[ordering[j]], "compacted slot ", j, ": h ", h[j], " != ", h0[ordering[j]]);
+        compactedMismatch(ptype[j] == 0, "compacted slot ", j, ": ptype ", int(ptype[j]), " instead of fluid");
     }
+    ASSERT_TRUE(allRanksTrue(compactedMismatch.ok())) << compactedMismatch.str();
 
     // step 7 (exchange): an exchange on the compacted layout with an empty request set moves nothing
     std::vector<T> v = h0;
@@ -270,24 +285,31 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
                        rawPtr(d_ptype), fluidLayoutAcc, fluidLayoutHost, 1.05);
 
     TreeNodeIndex numLeaves = TreeNodeIndex(layoutHost.size()) - 1;
-    ASSERT_EQ(fluidLayoutHost.size(), std::size_t(numLeaves) + 1);
-    LocalIndex fluidCount = 0;
+    ASSERT_TRUE(allRanksTrue(fluidLayoutHost.size() == std::size_t(numLeaves) + 1))
+        << "fluid layout has the wrong size: " << fluidLayoutHost.size() << " != " << std::size_t(numLeaves) + 1;
+    FirstMismatch layoutMismatch;
+    LocalIndex    fluidCount = 0;
     for (TreeNodeIndex i = 0; i < numLeaves; ++i)
     {
-        ASSERT_EQ(fluidLayoutHost[i], fluidCount) << "leaf " << i;
+        layoutMismatch(fluidLayoutHost[i] == fluidCount, "leaf ", i, ": fluid offset ", fluidLayoutHost[i],
+                       " != brute-force count ", fluidCount);
         for (LocalIndex j = layoutHost[i]; j < layoutHost[i + 1]; ++j)
         {
             if (ptypeInit[j] == 0) { ++fluidCount; }
         }
     }
-    ASSERT_EQ(fluidLayoutHost.back(), fluidCount);
+    layoutMismatch(fluidLayoutHost.back() == fluidCount, "fluid layout end ", fluidLayoutHost.back(),
+                   " != brute-force fluid count ", fluidCount);
     LocalIndex nFluid = fluidCount;
-    ASSERT_EQ(nFluid, LocalIndex(rank == 0 ? 6 : 0));
+    layoutMismatch(nFluid == LocalIndex(rank == 0 ? 6 : 0), "rank ", rank, ": ", nFluid,
+                   " fluid particles, expected ", LocalIndex(rank == 0 ? 6 : 0));
+    ASSERT_TRUE(allRanksTrue(layoutMismatch.ok())) << layoutMismatch.str();
 
     LocalIndex fluidFirst = fluidLayoutHost[setup.startCell(rank)];
     LocalIndex fluidLast  = fluidLayoutHost[setup.endCell(rank)];
-    if (rank == 0) { ASSERT_EQ(fluidLast - fluidFirst, nFluid); }
-    else { ASSERT_EQ(fluidFirst, fluidLast); }
+    bool rangeOk = (rank == 0) ? (fluidLast - fluidFirst == nFluid) : (fluidFirst == fluidLast);
+    ASSERT_TRUE(allRanksTrue(rangeOk)) << "owned fluid range mismatch on rank " << rank << ": [" << fluidFirst << ":"
+                                        << fluidLast << "), nFluid " << nFluid;
 
     // step 3: fluid halo request exchange — empty in both directions on both ranks
     Halos<KeyType> fluidHalos(rank, MPI_COMM_WORLD);
@@ -314,13 +336,18 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
         std::vector<KeyType> keysCompacted   = toHost(d_keys);
         std::vector<T> hCompacted            = toHost(d_h);
         std::vector<uint8_t> ptypeCompacted  = toHost(d_ptype);
+        FirstMismatch compactedMismatch;
         for (LocalIndex j = 0; j < nFluid; ++j)
         {
             LocalIndex src = orderingHost[j];
-            ASSERT_EQ(keysCompacted[j], keysInit[src]) << "compacted slot " << j;
-            ASSERT_EQ(hCompacted[j], hInit[src]) << "compacted slot " << j;
-            ASSERT_EQ(ptypeCompacted[j], 0) << "compacted slot " << j;
+            compactedMismatch(keysCompacted[j] == keysInit[src], "compacted slot ", j, ": key ", keysCompacted[j],
+                              " != ", keysInit[src]);
+            compactedMismatch(hCompacted[j] == hInit[src], "compacted slot ", j, ": h ", hCompacted[j], " != ",
+                              hInit[src]);
+            compactedMismatch(ptypeCompacted[j] == 0, "compacted slot ", j, ": ptype ", int(ptypeCompacted[j]),
+                              " instead of fluid");
         }
+        ASSERT_TRUE(allRanksTrue(compactedMismatch.ok())) << compactedMismatch.str();
     }
 
     // step 7 (exchange): an exchange on the compacted layout with an empty request set moves nothing
@@ -368,19 +395,36 @@ void zeroFluidRankPartitionGpu(int rank, int numRanks)
 
     {
         std::vector<LocalIndex> groupRanges = toHost(groups.data);
+        auto                    rangesMsg   = [](const std::vector<LocalIndex>& ranges)
+        {
+            std::ostringstream os;
+            os << ranges.size() << " entries:";
+            for (LocalIndex r : ranges) { os << ' ' << r; }
+            return os.str();
+        };
+        FirstMismatch groupsMismatch;
         if (rank == 1)
         {
             // empty fluid range: zero groups, the single range entry repeats the (empty) end
-            ASSERT_EQ(groups.numGroups, 0);
-            ASSERT_EQ(groupRanges, std::vector<LocalIndex>{fluidLast});
+            groupsMismatch(groups.numGroups == 0, "rank 1: ", groups.numGroups, " groups for an empty fluid range");
+            groupsMismatch(groupRanges == std::vector<LocalIndex>{fluidLast},
+                           "rank 1: group ranges " + rangesMsg(groupRanges) + ", expected one entry " +
+                               std::to_string(fluidLast));
         }
         else
         {
             // positive control: the owned fluid range is covered by >= 1 group in [fluidFirst:fluidLast)
-            ASSERT_GE(groups.numGroups, 1);
-            ASSERT_EQ(groupRanges.front(), fluidFirst);
-            ASSERT_EQ(groupRanges.back(), fluidLast);
+            groupsMismatch(groups.numGroups >= 1, "rank ", rank, ": ", groups.numGroups, " groups for the non-empty range [",
+                           fluidFirst, ":", fluidLast, ")");
+            if (groups.numGroups >= 1)
+            {
+                groupsMismatch(groupRanges.front() == fluidFirst, "rank ", rank, ": first group start ",
+                               groupRanges.front(), " != fluidFirst ", fluidFirst);
+                groupsMismatch(groupRanges.back() == fluidLast, "rank ", rank, ": last group end ",
+                               groupRanges.back(), " != fluidLast ", fluidLast);
+            }
         }
+        ASSERT_TRUE(allRanksTrue(groupsMismatch.ok())) << groupsMismatch.str();
     }
 
     // step 9: restore the full SFC order with the cached inverse permutation

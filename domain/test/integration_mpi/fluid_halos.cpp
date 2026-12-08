@@ -149,7 +149,8 @@ void fluidRoundTripCpu(int rank, int numRanks)
     domain.sync(keys, x, y, z, h, std::tuple{}, std::tie(s1, s2, s3));
 
     LocalIndex bufSize = domain.nParticlesWithHalos();
-    ASSERT_EQ(bufSize, x.size());
+    ASSERT_TRUE(allRanksTrue(bufSize == x.size()))
+        << "particle count mismatch: " << bufSize << " halo slots for " << x.size() << " particles";
 
     // step 1: fill the owned ptype/m/vx with the true values (halo slots hold garbage until exchanged)
     std::vector<uint8_t> ptype(bufSize, uint8_t(255));
@@ -165,17 +166,22 @@ void fluidRoundTripCpu(int rank, int numRanks)
 
     std::span<const LocalIndex> layout = domain.layout();
     TreeNodeIndex numLeaves            = TreeNodeIndex(layout.size()) - 1;
-    ASSERT_EQ(fluidLayoutHost.size(), std::size_t(numLeaves) + 1);
-    LocalIndex fluidCount = 0;
+    ASSERT_TRUE(allRanksTrue(fluidLayoutHost.size() == std::size_t(numLeaves) + 1))
+        << "fluid layout has the wrong size: " << fluidLayoutHost.size() << " != " << std::size_t(numLeaves) + 1;
+    FirstMismatch layoutMismatch;
+    LocalIndex    fluidCount = 0;
     for (TreeNodeIndex i = 0; i < numLeaves; ++i)
     {
-        ASSERT_EQ(fluidLayoutHost[i], fluidCount) << "leaf " << i;
+        layoutMismatch(fluidLayoutHost[i] == fluidCount, "leaf ", i, ": fluid offset ", fluidLayoutHost[i],
+                       " != brute-force count ", fluidCount);
         for (LocalIndex j = layout[i]; j < layout[i + 1]; ++j)
         {
             if (ptype[j] == 0) { ++fluidCount; }
         }
     }
-    ASSERT_EQ(fluidLayoutHost.back(), fluidCount);
+    layoutMismatch(fluidLayoutHost.back() == fluidCount, "fluid layout end ", fluidLayoutHost.back(),
+                   " != brute-force fluid count ", fluidCount);
+    ASSERT_TRUE(allRanksTrue(layoutMismatch.ok())) << layoutMismatch.str();
     LocalIndex nFluid = fluidCount;
 
     // step 3: fluid halo request exchange on a second Halos instance
@@ -198,10 +204,13 @@ void fluidRoundTripCpu(int rank, int numRanks)
     std::vector<uint64_t> partitionScratch(bufSize);
     stablePartition(execution::cpu, ptype.data(), bufSize, nFluid, ordering.data(), orderingInv.data(),
                     reinterpret_cast<unsigned*>(partitionScratch.data()));
+    FirstMismatch compactedFluidMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
     {
-        ASSERT_EQ(ptype[ordering[j]], 0) << "compacted slot " << j;
+        compactedFluidMismatch(ptype[ordering[j]] == 0, "compacted slot ", j, " holds ptype ",
+                               int(ptype[ordering[j]]), " instead of fluid");
     }
+    ASSERT_TRUE(allRanksTrue(compactedFluidMismatch.ok())) << compactedFluidMismatch.str();
 
     std::vector<T> x0 = x, y0 = y, z0 = z, h0 = h, m0 = m;
     std::vector<uint8_t> ptype0 = ptype;
@@ -212,13 +221,19 @@ void fluidRoundTripCpu(int rank, int numRanks)
                  std::tie(partitionScratch));
 
     // the compacted fluid slots hold the fluid particles in their original relative order
+    FirstMismatch fluidValuesMismatch;
     for (LocalIndex j = 0; j < nFluid; ++j)
     {
         std::size_t g = globalIndex(x[j], xGlobal);
-        ASSERT_NE(g, std::size_t(-1)) << "compacted slot " << j;
-        ASSERT_EQ(ptype[j], ptypeGlobal[g]);
-        ASSERT_EQ(m[j], mGlobal[g]);
+        fluidValuesMismatch(g != std::size_t(-1), "compacted slot ", j, ": particle not found in the global set");
+        if (g != std::size_t(-1))
+        {
+            fluidValuesMismatch(ptype[j] == ptypeGlobal[g], "compacted slot ", j, ": ptype ", int(ptype[j]),
+                                " != ", int(ptypeGlobal[g]));
+            fluidValuesMismatch(m[j] == mGlobal[g], "compacted slot ", j, ": m ", m[j], " != ", mGlobal[g]);
+        }
     }
+    ASSERT_TRUE(allRanksTrue(fluidValuesMismatch.ok())) << fluidValuesMismatch.str();
 
     // the fluid halo exchange delivers vx into the compacted halo fluid slots [0:fluidFirst) +
     // [fluidLast:nFluid) and must not touch the non-fluid slots [nFluid:bufSize)
@@ -323,16 +338,17 @@ void zeroFluidRankRequests(int rank, int numRanks)
         // every sent request arrives: sent counts match received counts
         checkPeerConsistency(fluidHalos, rank, numRanks);
 
+        bool requestsOk = true;
         if (scenario == 0)
         {
             // rank 1 is the all-non-fluid rank: empty fluid layout, empty request set. Rank 0
             // legitimately holds the 6 fluid particles of leaves 0-2 and requests nothing either
             // (its halo leaf 4 is non-fluid), so both ranks must match nothing here.
-            ASSERT_EQ(fluidLayout.back(), LocalIndex(rank == 1 ? 0 : 6));
+            requestsOk = requestsOk && (fluidLayout.back() == LocalIndex(rank == 1 ? 0 : 6));
             for (int peer = 0; peer < numRanks; ++peer)
             {
-                ASSERT_EQ(fluidHalos.outgoing()[peer].totalCount(), 0);
-                ASSERT_EQ(fluidHalos.incoming()[peer].count(), 0);
+                requestsOk = requestsOk && (fluidHalos.outgoing()[peer].totalCount() == 0);
+                requestsOk = requestsOk && (fluidHalos.incoming()[peer].count() == 0);
             }
         }
         else
@@ -340,18 +356,19 @@ void zeroFluidRankRequests(int rank, int numRanks)
             // rank 1 owns zero fluid but holds 2 fluid halos of rank 0's leaf 3
             if (rank == 1)
             {
-                ASSERT_EQ(fluidLayout.back(), 2);
-                ASSERT_EQ(fluidHalos.outgoing()[1].totalCount(), 0);
-                ASSERT_EQ(fluidHalos.incoming()[0].start(), 0);
-                ASSERT_EQ(fluidHalos.incoming()[0].count(), 2);
+                requestsOk = requestsOk && (fluidLayout.back() == 2);
+                requestsOk = requestsOk && (fluidHalos.outgoing()[1].totalCount() == 0);
+                requestsOk = requestsOk && (fluidHalos.incoming()[0].start() == 0);
+                requestsOk = requestsOk && (fluidHalos.incoming()[0].count() == 2);
             }
             else
             {
-                ASSERT_EQ(fluidLayout.back(), 8);
-                ASSERT_EQ(fluidHalos.outgoing()[1].totalCount(), 2);
-                ASSERT_EQ(fluidHalos.incoming()[1].count(), 0);
+                requestsOk = requestsOk && (fluidLayout.back() == 8);
+                requestsOk = requestsOk && (fluidHalos.outgoing()[1].totalCount() == 2);
+                requestsOk = requestsOk && (fluidHalos.incoming()[1].count() == 0);
             }
         }
+        ASSERT_TRUE(allRanksTrue(requestsOk)) << "fluid halo request set mismatch";
 
         std::vector<uint64_t> sendScratch(v.size()), recvScratch(v.size());
         fluidHalos.exchangeHalos(execution::cpu, std::tie(v), sendScratch, recvScratch);
@@ -434,7 +451,8 @@ void fluidRoundTripGpu(int rank, int numRanks)
     domain.sync(d_keys, d_x, d_y, d_z, d_h, std::tuple{}, std::tie(s1, s2, s3));
 
     LocalIndex bufSize = domain.nParticlesWithHalos();
-    ASSERT_EQ(bufSize, d_x.size());
+    ASSERT_TRUE(allRanksTrue(bufSize == d_x.size()))
+        << "particle count mismatch: " << bufSize << " halo slots for " << d_x.size() << " particles";
 
     // step 1: fill owned ptype/m/vx with the true values, then the full-pattern exchange
     std::vector<T> xBuf = toHost(d_x);
@@ -459,17 +477,22 @@ void fluidRoundTripGpu(int rank, int numRanks)
     syncGpu(stream.exec());
     std::vector<uint8_t> ptypeHost = toHost(d_ptype);
     TreeNodeIndex numLeaves        = TreeNodeIndex(layoutHost.size()) - 1;
-    ASSERT_EQ(fluidLayoutHost.size(), std::size_t(numLeaves) + 1);
-    LocalIndex fluidCount = 0;
+    ASSERT_TRUE(allRanksTrue(fluidLayoutHost.size() == std::size_t(numLeaves) + 1))
+        << "fluid layout has the wrong size: " << fluidLayoutHost.size() << " != " << std::size_t(numLeaves) + 1;
+    FirstMismatch layoutMismatch;
+    LocalIndex    fluidCount = 0;
     for (TreeNodeIndex i = 0; i < numLeaves; ++i)
     {
-        ASSERT_EQ(fluidLayoutHost[i], fluidCount) << "leaf " << i;
+        layoutMismatch(fluidLayoutHost[i] == fluidCount, "leaf ", i, ": fluid offset ", fluidLayoutHost[i],
+                       " != brute-force count ", fluidCount);
         for (LocalIndex j = layoutHost[i]; j < layoutHost[i + 1]; ++j)
         {
             if (ptypeHost[j] == 0) { ++fluidCount; }
         }
     }
-    ASSERT_EQ(fluidLayoutHost.back(), fluidCount);
+    layoutMismatch(fluidLayoutHost.back() == fluidCount, "fluid layout end ", fluidLayoutHost.back(),
+                   " != brute-force fluid count ", fluidCount);
+    ASSERT_TRUE(allRanksTrue(layoutMismatch.ok())) << layoutMismatch.str();
     LocalIndex nFluid = fluidCount;
 
     // step 3: fluid halo request exchange
