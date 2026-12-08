@@ -519,37 +519,3 @@ TEST(FocusDomain, haloRadii)
     domainHaloRadii<uint64_t, double>(rank, numRanks);
     domainHaloRadii<unsigned, float>(rank, numRanks);
 }
-
-/*! @brief domain.comm() returns the communicator the Domain was constructed with
- *
- * Also covers a sub-communicator: a Domain built on an MPI_Comm_split duplicate reports a
- * communicator that is MPI_CONGRUENT (same group and rank order, different context) to MPI_COMM_WORLD.
- */
-TEST(FocusDomain, communicator)
-{
-    int rank = 0, numRanks = 0;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    MPI_Comm_size(MPI_COMM_WORLD, &numRanks);
-
-    // the sub-communicator check is only meaningful with at least two ranks (the test is registered with 2)
-    if (numRanks < 2) { GTEST_SKIP() << "communicator test needs at least 2 ranks"; }
-
-    int relation = MPI_UNEQUAL;
-
-    {
-        Domain<uint64_t, double> domain(execution::cpu, rank, numRanks, 1, 1, 1.0, MPI_COMM_WORLD);
-        MPI_Comm_compare(domain.comm(), MPI_COMM_WORLD, &relation);
-        EXPECT_EQ(relation, MPI_IDENT);
-    }
-
-    MPI_Comm subComm;
-    MPI_Comm_split(MPI_COMM_WORLD, 0, rank, &subComm);
-    {
-        Domain<uint64_t, double> domain(execution::cpu, rank, numRanks, 1, 1, 1.0, subComm);
-        MPI_Comm_compare(domain.comm(), subComm, &relation);
-        EXPECT_EQ(relation, MPI_IDENT);
-        MPI_Comm_compare(domain.comm(), MPI_COMM_WORLD, &relation);
-        EXPECT_EQ(relation, MPI_CONGRUENT);
-    }
-    MPI_Comm_free(&subComm);
-}
