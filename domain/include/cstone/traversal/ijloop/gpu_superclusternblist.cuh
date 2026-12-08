@@ -163,11 +163,7 @@ protected:
                 const LocalIndex numISuperclusters) const
     {
         const LocalIndex numBodies = lastBody - firstBody;
-        if (numBodies == 0) return;
-        //! a subgroup with numGroups > 0 can still have zero active superclusters (e.g. an empty
-        //! owned-fluid range); numBlocks would then be 0 and the kernel launch would fail with
-        //! cudaErrorInvalidConfiguration, which checkGpuErrors turns into an exit
-        if (numISuperclusters == 0) return;
+        if (numBodies == 0 || numISuperclusters == 0) return;
 
         // modify particle pointers to adhere to supercluster-aligned indexing
         util::for_each_tuple([&](auto& ptr) { ptr -= firstValidBody; }, ijData.input);
