@@ -62,7 +62,6 @@ void restoreDataset(IFileReader* reader, Dataset& d)
     d.resize(reader->localNumParticles());
 
     auto fieldPointers = d.data();
-    //! @brief dataset names of the current step view; queried between setStep and closeStep
     auto datasetNames = reader->datasetNames();
 
     for (size_t i = 0; i < fieldPointers.size(); ++i)
@@ -70,10 +69,7 @@ void restoreDataset(IFileReader* reader, Dataset& d)
         if (d.isConserved(i))
         {
             std::string datasetName = Dataset::prefix + d.fieldNames[i];
-            //! @brief a missing conserved dataset is only tolerated for ptype (dumps from before the
-            //! ptype field existed): it is defaulted to all-fluid. The decision is rank-consistent:
-            //! every rank runs the same datasetNames() query against the same file. Any other missing
-            //! conserved field is a hard error.
+            // missing conserved dataset is tolerated for ptype for backwards compatibility
             if (std::find(datasetNames.begin(), datasetNames.end(), datasetName) == datasetNames.end())
             {
                 if constexpr (HasPtype<Dataset>::value)

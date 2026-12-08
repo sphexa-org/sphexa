@@ -200,7 +200,6 @@ void initFieldsAtRest(Dataset& d, double m_part)
 template<class Dataset>
 void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_Comm comm = MPI_COMM_WORLD)
 {
-    // NaN fails both comparisons and would reach 1.0/frac -> uint64 conversion, so reject it explicitly
     if (std::isnan(frac) || frac < 0.0 || frac > 1.0)
     {
         throw std::runtime_error("nonfluid fraction must be in [0:1]\n");
@@ -212,11 +211,6 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
                                  "the id % stride rule cannot realize it (stride rounds to 1, i.e. every particle "
                                  "marked)\n");
     }
-    //! @brief ptype is only allocated by propagators that conserve it (ve-pt); guard before any ptype access.
-    //! The two checks are distinct: isAllocated is a field-state query (a legitimately allocated but
-    //! zero-length ptype of a rank without particles keeps working), while the size check rejects a ptype that
-    //! was never resized to the particle count or only partially so, which would run the copies below off the
-    //! end of the buffer
     if (not d.isAllocated("ptype"))
     {
         throw std::runtime_error("nonfluid fraction requires the particle-class field 'ptype', which is only "
@@ -245,17 +239,10 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
         std::copy(d.ptype.begin(), d.ptype.end(), ptypeHost.begin());
     }
 
-    //! Ids may carry the tagging bits (runTagging runs before this function) and the IAD regularization
-    //! bit; neither is part of the particle ordinal, so mask them off before the class selection compares
-    //! ids. Without this, a tagged id (>= 2^54) is never < markCount and changes the residue for the spread
-    //! rule.
     constexpr uint64_t idOrdinalMask = ~(taggingCheckMask | (uint64_t(1) << IDLayout::iadRegBit));
 
     if (contiguous)
     {
-        // Ntotal via the same host Allgather as generateParticleIDs; id < F*Ntotal (round-to-nearest).
-        // Use the caller's communicator (the simulation communicator) rather than a hardcoded world: the
-        // per-rank counts and hence their sum are the same for any communicator over the same rank group.
         int numRanks = 0;
         MPI_Comm_size(comm, &numRanks);
         std::vector<uint64_t> ranksLocalParticles(numRanks);
@@ -269,9 +256,6 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
     }
     else
     {
-        // Guard the FP->integer conversion: 1/frac overflows uint64 for tiny positive frac (UB). Clamping to
-        // u64Max only prevents the UB, it does not make the rule mark nothing: ordinal id 0 satisfies
-        // 0 % u64Max == 0, so exactly that one particle is marked.
         constexpr uint64_t u64Max = std::numeric_limits<uint64_t>::max();
         double             invFrac = 1.0 / frac;
         uint64_t           stride =
@@ -282,14 +266,6 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
         }
     }
 
-    //! @brief the marked non-fluid h keeps its IC value (gravity softening) and feeds egrav and
-    //! accelerationTimestep — assert it stays finite/sane
-    //!
-    //! The check is reduced across ranks: the contiguous selection above already entered a collective
-    //! (MPI_Allgather), so a rank-local throw would abort a subset of the ranks and leave the rest in a
-    //! mismatched collective. Participation is unconditional (a rank owning no particle contributes "ok"),
-    //! which is safe because applyNonFluidFraction enters this function on all ranks. The reduction is
-    //! skipped when MPI has not been initialized, so the unit tests can call this function without mpirun.
     {
         int localInvalid = 0;
         if (localCount > 0)

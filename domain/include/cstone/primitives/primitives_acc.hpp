@@ -63,18 +63,9 @@ std::tuple<T, T> minMax(execution::Cpu, const T* first, const T* last)
 {
     assert(last >= first);
 
-    //! empty range: the same sentinels as the GPU variant ({max, lowest}), so results do not depend on the
-    //! backend. Callers that use minMax as the seed of a subsequent reduction (e.g. an MPI_MIN/MAX) guard
-    //! the empty case themselves instead of relying on the (+inf, -inf) identity.
     if (first == last) { return std::make_tuple(std::numeric_limits<T>::max(), std::numeric_limits<T>::lowest()); }
 
-    //! non-empty range: seed the reduction with the (+inf, -inf) identity where the type has infinities.
-    //! Seeding with (max, lowest) would clamp a non-empty all-+inf (all--inf) range to (max, max)
-    //! ((lowest, lowest)), whereas thrust::minmax_element on the GPU reports the actual infinity; the
-    //! identity keeps both backends identical for every non-empty input. Types without infinities keep
-    //! the (max, lowest) seeds, which is exact for them.
-    T minimum;
-    T maximum;
+    T minimum, maximum;
     if constexpr (std::numeric_limits<T>::has_infinity)
     {
         minimum = std::numeric_limits<T>::infinity();

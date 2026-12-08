@@ -136,12 +136,6 @@ public:
         size_t first = domain.startIndex();
         size_t last  = domain.endIndex();
 
-        //! @brief uniform-fluid-mass approximation for halo m: every halo slot gets m[first]
-        //!
-        //! Only valid when all fluid masses are equal. Halo m is consumed by computeXMass and
-        //! gravity's upsweep, so propagators over datasets with arbitrary per-particle masses
-        //! (e.g. non-fluid particles) exchange the true halo m instead, see ve_hydro_pt.hpp.
-        //! Owned m is untouched either way, so owned-only dumps do not reflect this choice.
         fillMassHalos(domain.exec(), get<"m">(d), first, last);
 
         setGroupsAllActive(first, last, groups_);

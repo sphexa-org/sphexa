@@ -116,17 +116,10 @@ int main(int argc, char** argv)
     const double             nonFluidFrac         = parser.get("--nonfluid-frac", 0.0);
     const bool               nonFluidContiguous   = parser.exists("--nonfluid-contiguous");
 
-    //! @brief validate the non-fluid fraction in the driver, rank-uniformly (every rank parses the same command
-    //! line), instead of relying on the guards inside markNonFluidFraction: those are only reached when classes
-    //! are actually marked, so NaN (std::stod accepts "nan") and negative values would silently behave like
-    //! "option absent" and a malformed request would go unreported.
-    //! The feasibility rule for a fraction > 0.5 without --nonfluid-contiguous is deliberately left to
-    //! markNonFluidFraction, which owns the limits of its selection rules.
     if (std::isnan(nonFluidFrac) || nonFluidFrac < 0.0 || nonFluidFrac > 1.0)
     {
         throw std::runtime_error("--nonfluid-frac must be in [0, 1], got " + std::to_string(nonFluidFrac) + "\n");
     }
-    //! --nonfluid-contiguous only modifies how a fraction is marked, it has no effect on its own.
     if (nonFluidContiguous && nonFluidFrac <= 0.0)
     {
         throw std::runtime_error("--nonfluid-contiguous requires an explicit --nonfluid-frac\n");
@@ -143,8 +136,6 @@ int main(int argc, char** argv)
     auto propagator  = propagatorFactory<Domain, Dataset>(propChoice, avClean, output, rank, simInit->constants());
     auto observables = observablesFactory<Dataset>(simInit->constants(), constantsFile);
 
-    //! @brief per-init mixed-IC option: applied inside simInit->init() after initImpl and runTagging, before
-    //! the first sync which stamps halo ptype and computes the fluid layout
     simInit->setNonFluidFraction(nonFluidFrac, nonFluidContiguous);
 
     Dataset simData;
@@ -156,9 +147,6 @@ int main(int argc, char** argv)
 
     propagator->addCounters(pmroot, getNumLocalRanks(numRanks));
     propagator->activateFields(simData);
-    //! @brief --nonfluid-frac needs the ptype particle-class field. Whether ptype is allocated is decided by the
-    //! propagator's field activation (only ve-pt conserves ptype), so reject an incompatible combination here, with
-    //! a clear message, instead of relying on the check inside markNonFluidFraction alone
     if (nonFluidFrac > 0.0 and not simData.hydro.isAllocated("ptype"))
     {
         throw std::runtime_error("--nonfluid-frac requires the particle-class field 'ptype', which is only "

@@ -122,7 +122,6 @@ TEST(Layout, gatherArrays)
     EXPECT_TRUE(std::equal(refB.data() + outOffset, refB.data() + refB.size(), b.data() + outOffset));
 }
 
-//! @brief gathering with an ordering shorter than the array is legal
 TEST(Layout, gatherArraysShortOrdering)
 {
     std::vector<LocalIndex> ordering{2, 1, 3};
@@ -131,7 +130,6 @@ TEST(Layout, gatherArraysShortOrdering)
     std::vector<float> scratch(a.size());
     gatherArrays(execution::cpu, {ordering.data(), ordering.size()}, 0, std::tie(a), std::tie(scratch));
 
-    // elements beyond the ordering come from the scratch buffer after the swap
     std::vector<float> refA{2., 1., 3., 0., 0.};
     EXPECT_EQ(a, refA);
 }

@@ -72,11 +72,6 @@ extern void gatherScatter(
 template<class T>
 extern std::tuple<T, T> minMax(execution::Gpu exec, const T* first, const T* last);
 
-/*! @brief maximum of |x[i]| over [first, last) in a single pass
- *
- * Returns 0 for an empty range. If any element is NaN or infinite, the result is NaN. Equivalent to
- * max(|min|, |max|) with a non-finite guard, but without a second pass over the range.
- */
 template<class T>
 extern T maxAbsNaN(execution::Gpu exec, const T* first, const T* last);
 

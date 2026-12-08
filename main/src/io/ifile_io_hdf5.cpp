@@ -78,10 +78,6 @@ public:
             h5File_ = fileutils::openH5Part(path, H5_O_RDWR, comm_);
         }
 
-        //! Every rank has to create the step and set its particle count, including a rank that owns no particle
-        //! in this step: H5PartSetNumParticles derives the per-rank write offsets from an MPI sum and prefix sum
-        //! over the file communicator, so a rank that skips it desynchronizes the collective. A zero count is a
-        //! valid input and selects no particles, i.e. the rank writes nothing.
         h5_int64_t numSteps = H5GetNumSteps(h5File_);
         H5SetStep(h5File_, numSteps);
 
@@ -89,9 +85,6 @@ public:
         // set number of particles that each rank will write
         H5PartSetNumParticles(h5File_, localCount_);
 
-        //! The reduction likewise has to be entered by every rank; skipping it would leave the empty rank with
-        //! the previous step's counts. H5hut reports the numParticles in the view, not the total, so sum
-        //! ourselves
         globalCount_ = localCount_;
         MPI_Allreduce(MPI_IN_PLACE, &globalCount_, 1, MPI_UINT64_T, MPI_SUM, comm_);
 
@@ -152,7 +145,6 @@ public:
             H5CloseFile(h5File_);
             h5File_ = 0;
         }
-        // the count accessors must not report the step that was just closed
         localCount_  = 0;
         globalCount_ = 0;
     }
@@ -316,8 +308,6 @@ public:
     void setStep(std::string path, int step, FileMode mode) override
     {
         closeStep();
-        // reset the per-step range: the early returns below (0 steps / 0 particles) must not leave a
-        // previous step's counts in place
         firstIndex_ = lastIndex_ = localCount_ = globalCount_ = 0;
         h5File_     = fileutils::openH5Part(path, H5_O_RDWR, comm_);
 
@@ -357,7 +347,6 @@ public:
 
     std::vector<std::string> datasetNames() override
     {
-        // the dataset names of the current step view; must be called between setStep and closeStep
         if (h5File_) { return fileutils::datasetNames(h5File_); }
         else { throw std::runtime_error("Cannot read datasets: file not opened\n"); }
     }
@@ -436,7 +425,6 @@ public:
             H5CloseFile(h5File_);
             h5File_ = 0;
         }
-        // the count accessors must not report the step that was just closed
         firstIndex_ = lastIndex_ = localCount_ = globalCount_ = 0;
     }
 

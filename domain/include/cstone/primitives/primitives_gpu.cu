@@ -202,7 +202,6 @@ template std::tuple<double, double> minMax(execution::Gpu, const double*, const 
 template std::tuple<float, float> minMax(execution::Gpu, const float*, const float*);
 template std::tuple<unsigned, unsigned> minMax(execution::Gpu, const unsigned*, const unsigned*);
 
-//! @brief binary op for maxAbsNaN: any non-finite operand wins as NaN, otherwise the larger magnitude
 template<class T>
 struct MaxAbsNaN
 {

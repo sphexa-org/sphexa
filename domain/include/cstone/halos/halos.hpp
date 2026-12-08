@@ -49,7 +49,6 @@ public:
     {
     }
 
-    //! @brief the communicator this instance was constructed with (the domain communicator)
     MPI_Comm comm() const { return comm_; }
 
     /*! @brief Determine halo send/receive indices by informing remote notes which halos are required locally
@@ -114,8 +113,6 @@ public:
             arrays);
     }
 
-    //! @brief halo index ranges (per peer rank), built by exchangeRequests and consumed by the
-    //! exchangeHalos calls up to the next exchangeRequests
     const SendList& outgoing() const { return outgoingHaloIndices_; }
     const RecvList& incoming() const { return incomingHaloIndices_; }
 

@@ -59,8 +59,6 @@ public:
     //! @brief non-spacially distributed nuclear abundances
     // NuclearData nuclear;
 
-    //! @brief communicator setup by the caller before initialization; default makes an accidental
-    //! use visible as an MPI error instead of passing an indeterminate handle
     MPI_Comm comm = MPI_COMM_NULL;
 
     //! @brief record user selection of output fields

@@ -20,7 +20,6 @@
 
 using namespace cstone;
 
-//! minMax on an empty range must return the same sentinels as the GPU variant ({max, lowest})
 TEST(Primitives, minMaxEmptyRangeCpu)
 {
     std::vector<double> empty;
@@ -34,8 +33,6 @@ TEST(Primitives, minMaxEmptyRangeCpu)
     EXPECT_EQ(maxF, std::numeric_limits<float>::lowest());
 }
 
-//! a non-empty range consisting only of -inf or +inf must report the actual infinity, like the GPU variant:
-//! the (+inf, -inf) identity seeds do not clamp the result, unlike the (max, lowest) empty-range sentinels
 TEST(Primitives, minMaxDegenerateInfiniteRangeCpu)
 {
     const auto inf = std::numeric_limits<double>::infinity();

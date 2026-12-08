@@ -54,8 +54,6 @@ public:
     {
     }
 
-    //! @brief set the per-init non-fluid fraction option, applied in init() after initImpl and runTagging;
-    //! a frac <= 0 disables the option (see markNonFluidFraction)
     void setNonFluidFraction(double frac, bool contiguous)
     {
         nonFluidFrac_       = frac;
@@ -85,8 +83,6 @@ private:
     double nonFluidFrac_       = 0.0;
     bool   nonFluidContiguous_ = false;
 
-    //! @brief apply the per-init non-fluid fraction option (no-op for frac <= 0). Requires the ptype field,
-    //! which is only allocated by the ve-pt propagator; markNonFluidFraction throws if ptype is not allocated.
     void applyNonFluidFraction(Dataset& simData) const
     {
         if (nonFluidFrac_ <= 0.0) { return; }

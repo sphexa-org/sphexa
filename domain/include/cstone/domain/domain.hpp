@@ -393,8 +393,7 @@ public:
     }
 
     const Exec& exec() const { return exec_; }
-    //! @brief the communicator the Domain was constructed with
-    [[nodiscard]] MPI_Comm comm() const { return comm_; }
+    MPI_Comm comm() const { return comm_; }
 
 private:
     //! @brief bounds initialization on first call, use all particles
