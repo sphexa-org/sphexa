@@ -59,7 +59,7 @@ public:
     //! @brief non-spacially distributed nuclear abundances
     // NuclearData nuclear;
 
-    MPI_Comm comm = MPI_COMM_NULL;
+    MPI_Comm comm;
 
     //! @brief record user selection of output fields
     void setOutputFields(std::vector<std::string> outFields)
