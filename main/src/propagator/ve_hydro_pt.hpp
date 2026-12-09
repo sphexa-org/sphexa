@@ -569,24 +569,16 @@ public:
 
         using HydroData = std::decay_t<decltype(d)>;
 
-        // ptype is in the default output selection (conservedFields), but an explicit -f list replaces it.
-        // Refuse to dump without the particle classes: a restart would zero-fill ptype and silently
-        // reclassify all gravity-only particles as fluid.
-        int ptypeIdx = int(cstone::getFieldIndex("ptype", HydroData::fieldNames));
+        const int ptypeIdx = cstone::getFieldIndex("ptype", HydroData::fieldNames);
         if (std::find(indicesDone.begin(), indicesDone.end(), ptypeIdx) == indicesDone.end())
         {
             throw std::runtime_error("ve-pt output requires 'ptype' in the field list, add it to -f");
         }
 
-        // prho and c are EOS outputs produced in phase 7 (computeEOS over the fluid range), so they are
-        // still valid for the fluid particles here; only the non-fluid slots are stale/NaN and get the 0
-        // placeholder via zeroNonFluidEOS before writing. rho and p are not produced by the SPH step:
-        // when requested, the EOS has to be recomputed here, which needs a valid gradh (the trio
-        // trigger in computeForces keeps it alive in exactly that case).
-        int prhoIdx = int(cstone::getFieldIndex("prho", HydroData::fieldNames));
-        int cIdx    = int(cstone::getFieldIndex("c", HydroData::fieldNames));
-        int rhoIdx  = int(cstone::getFieldIndex("rho", HydroData::fieldNames));
-        int pIdx    = int(cstone::getFieldIndex("p", HydroData::fieldNames));
+        const int prhoIdx = cstone::getFieldIndex("prho", HydroData::fieldNames);
+        const int cIdx    = cstone::getFieldIndex("c", HydroData::fieldNames);
+        const int rhoIdx  = cstone::getFieldIndex("rho", HydroData::fieldNames);
+        const int pIdx    = cstone::getFieldIndex("p", HydroData::fieldNames);
 
         auto isOutputField = [&indicesDone](int fieldIdx)
         { return std::find(indicesDone.begin(), indicesDone.end(), fieldIdx) != indicesDone.end(); };
@@ -616,27 +608,18 @@ public:
         };
 
         // first output pass: write everything allocated at the end of computeForces(), except prho/c which
-        // are sanitized by the EOS pass below. The requested divv/curlv/gradh are permanently allocated,
-        // phase-7-written over the fluid range and zeroed in the step-9 compacted tail, so they are attached
-        // by the phase-9 restore and written directly here (no recompute pass)
+        // are sanitized by the EOS pass below.
         output(true);
 
         // second output pass: sanitize (and, where rho/p are requested, recompute) the EOS outputs.
-        // computeEOS is element-wise, so it is safe in the full SFC layout after the restore. Non-fluid
-        // particles have no EOS (kx/xm are fluid-only), so their rho/p/prho/c are overwritten with the 0
-        // placeholder before writing, see zeroNonFluidEOS.
         bool prhoCOutput = isOutputField(prhoIdx) || isOutputField(cIdx);
         bool rhoPOutput  = isOutputField(rhoIdx) || isOutputField(pIdx);
         if (prhoCOutput || rhoPOutput)
         {
-            // two donors for two acquires keeps the closing acquire balanced: c11,c12 are back in use after
-            // the pass, and gradh (needed by the recompute below) stays dependent from the trio trigger
             release(d, "c11", "c12");
             acquire(d, "rho", "p");
             if (rhoPOutput)
             {
-                // rho/p are not produced by the SPH step; the trio trigger kept gradh dependent in this
-                // case, so computeEOS uses the phase-7 gradh instead of a stale re-acquired cIJ buffer
                 computeEOS(first, last, d);
             }
             zeroNonFluidEOS(first, last, d);
