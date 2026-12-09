@@ -78,16 +78,20 @@ public:
             h5File_ = fileutils::openH5Part(path, H5_O_RDWR, comm_);
         }
 
-        h5_int64_t numSteps = H5GetNumSteps(h5File_);
-        H5SetStep(h5File_, numSteps);
+        if (lastIndex > firstIndex)
+        {
+            // create the next step
+            h5_int64_t numSteps = H5GetNumSteps(h5File_);
+            H5SetStep(h5File_, numSteps);
 
-        localCount_ = lastIndex > firstIndex ? lastIndex - firstIndex : 0;
-        // set number of particles that each rank will write
-        H5PartSetNumParticles(h5File_, localCount_);
+            localCount_ = lastIndex - firstIndex;
+            // set number of particles that each rank will write
+            H5PartSetNumParticles(h5File_, localCount_);
 
-        globalCount_ = localCount_;
-        MPI_Allreduce(MPI_IN_PLACE, &globalCount_, 1, MPI_UINT64_T, MPI_SUM, comm_);
-
+            // H5hut reports the numParticles in the view, ot the total, so sum ourselves
+            globalCount_ = lastIndex - firstIndex;
+            MPI_Allreduce(MPI_IN_PLACE, &globalCount_, 1, MPI_UINT64_T, MPI_SUM, comm_);
+        }
         pathStep_ = path;
     }
 
