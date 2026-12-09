@@ -116,12 +116,12 @@ protected:
     GroupData<Acc> driftGroups_;
 
     AccVector<cstone::LocalIndex> ordering_, orderingInv_;
-    AccVector<uint64_t> partitionScratch_;
+    AccVector<uint64_t>           partitionScratch_;
 
     std::optional<cstone::Halos<KeyType>> fluidHalos_;
-    AccVector<uint64_t> fluidHaloSendScratch_, fluidHaloRecvScratch_;
-    std::vector<cstone::LocalIndex> fluidLayoutHost_;
-    AccVector<cstone::LocalIndex>   fluidLayoutAcc_;
+    AccVector<uint64_t>                   fluidHaloSendScratch_, fluidHaloRecvScratch_;
+    std::vector<cstone::LocalIndex>       fluidLayoutHost_;
+    AccVector<cstone::LocalIndex>         fluidLayoutAcc_;
 
     bool iadTrioRequested_{false};
 
@@ -183,10 +183,7 @@ public:
 
         d.treeView = domain.octreeProperties();
 
-        if (!fluidHalos_)
-        {
-            fluidHalos_.emplace(Base::rank_, domain.comm());
-        }
+        if (!fluidHalos_) { fluidHalos_.emplace(Base::rank_, domain.comm()); }
     }
 
     void computeForces(DomainType& domain, DataType& simData) override
@@ -281,7 +278,10 @@ public:
         {
             exchangeFluidHalos(domain, get<"dV11", "dV12", "dV13", "dV22", "dV23", "dV33", "prho", "alpha">(d));
         }
-        else { exchangeFluidHalos(domain, get<"prho", "alpha">(d)); }
+        else
+        {
+            exchangeFluidHalos(domain, get<"prho", "alpha">(d));
+        }
         timer.step("mpi::synchronizeHalos");
 
         if (!iadTrioRequested_)
@@ -435,30 +435,18 @@ private:
 
     template<class... Arrays>
     void applyPermutation(const Acc& exec, std::span<const cstone::LocalIndex> ordering, std::tuple<Arrays&...> arrays)
-    {
-        size_t bufSize = ordering.size();
-        util::for_each_tuple(
-            [bufSize](auto& field)
-            {
-                if (field.size() != bufSize)
-                {
-                    throw std::runtime_error("ve-pt partition: field size does not match buffer size\n");
-                }
-            },
-            arrays);
-        cstone::gatherArrays(exec, ordering, 0, arrays, std::tie(partitionScratch_));
-    }
+    { cstone::gatherArrays(exec, ordering, 0, arrays, std::tie(partitionScratch_)); }
 
     void partition(DomainType& domain, DataType& simData, size_t nFluid)
     {
-        auto&  d       = simData.hydro;
-        size_t bufSize = domain.nParticlesWithHalos();
+        auto&      d = simData.hydro;
+        const auto n = domain.nParticlesWithHalos();
 
-        ordering_.resize(bufSize);
-        orderingInv_.resize(bufSize);
-        partitionScratch_.resize(bufSize);
+        ordering_.resize(n);
+        orderingInv_.resize(n);
+        partitionScratch_.resize(n);
 
-        sph::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), bufSize, nFluid, cstone::rawPtr(ordering_),
+        sph::stablePartition(domain.exec(), cstone::rawPtr(d.ptype), n, nFluid, cstone::rawPtr(ordering_),
                              cstone::rawPtr(orderingInv_),
                              reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
 
@@ -467,34 +455,27 @@ private:
 
     void applyPartition(DomainType& domain, DataType& simData)
     {
-        auto&  d       = simData.hydro;
-        size_t bufSize = domain.nParticlesWithHalos();
+        auto& d = simData.hydro;
+        assert(ordering_.size() == domain.nParticlesWithHalos());
 
-        if (ordering_.size() != bufSize) { throw std::runtime_error("ve-pt: partition ordering size mismatch\n"); }
-
-        applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), bufSize}, fixedGatherList(simData));
+        applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), ordering_.size()}, fixedGatherList(simData));
         if (iadTrioRequested_)
         {
-            applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), bufSize},
-                            std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
+            applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), ordering_.size()},
+                             std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
         }
     }
 
     void unpartition(DomainType& domain, DataType& simData)
     {
-        auto&  d       = simData.hydro;
-        size_t bufSize = domain.nParticlesWithHalos();
+        auto& d = simData.hydro;
+        assert(orderingInv_.size() == domain.nParticlesWithHalos());
 
-        if (orderingInv_.size() != bufSize)
-        {
-            throw std::runtime_error("ve-pt: inverse partition ordering size mismatch\n");
-        }
-
-        applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize}, fixedGatherList(simData));
+        applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), orderingInv_.size()}, fixedGatherList(simData));
         if (iadTrioRequested_)
         {
-            applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize},
-                            std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
+            applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), orderingInv_.size()},
+                             std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
         }
 
         d.treeView = domain.octreeProperties();
@@ -502,19 +483,7 @@ private:
 
     template<class... Vectors>
     void exchangeFluidHalos(DomainType& domain, std::tuple<Vectors&...> arrays)
-    {
-        size_t bufSize = domain.nParticlesWithHalos();
-        util::for_each_tuple(
-            [bufSize](auto& field)
-            {
-                if (field.size() != bufSize)
-                {
-                    throw std::runtime_error("ve-pt fluid halo exchange: field size does not match buffer size\n");
-                }
-            },
-            arrays);
-        fluidHalos_->exchangeHalos(domain.exec(), arrays, fluidHaloSendScratch_, fluidHaloRecvScratch_);
-    }
+    { fluidHalos_->exchangeHalos(domain.exec(), arrays, fluidHaloSendScratch_, fluidHaloRecvScratch_); }
 };
 
 } // namespace sphexa
