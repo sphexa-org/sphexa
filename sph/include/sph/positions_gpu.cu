@@ -151,7 +151,7 @@ __global__ void computePositionsKernel(GroupView grp, float dt, util::array<floa
         util::tie(vx[i], vy[i], vz[i])       = util::tie(V[0], V[1], V[2]);
         util::tie(vx[i], vy[i], vz[i])       = util::tie(V[0], V[1], V[2]);
 
-        Tc minDistanceFactor         = min(adjustForFBC);
+        Tc         minDistanceFactor = min(adjustForFBC);
         const bool energyEnabled     = energyUpdateEnabled(ptype, i);
         if (temp != nullptr && energyEnabled)
         {

@@ -255,9 +255,9 @@ public:
     FieldVector<unsigned>  nc;                                 // number of neighbors of each particle
     FieldVector<HydroType> dV11, dV12, dV13, dV22, dV23, dV33; // Velocity gradient components
     FieldVector<uint8_t>   rung;                               // rung per particle of previous timestep
-    FieldVector<uint8_t>   ptype;                              // particle class: 0 = fluid (SPH + gravity), non-zero = gravity-only
-    FieldVector<uint64_t>  id;                                 // unique particle id
-    FieldVector<HydroType> dtCourant;                          // per-particle timestep restriction
+    FieldVector<uint8_t>   ptype;     // particle class: 0 = fluid (SPH + gravity), non-zero = gravity-only
+    FieldVector<uint64_t>  id;        // unique particle id
+    FieldVector<HydroType> dtCourant; // per-particle timestep restriction
 
     std::conditional_t<useGpu, sph::DeviceNeighborhoodData, sph::NeighborhoodData> neighborhood;
     cstone::OctreeNsView<RealType, KeyType>                                        treeView;

@@ -278,10 +278,7 @@ public:
         {
             exchangeFluidHalos(domain, get<"dV11", "dV12", "dV13", "dV22", "dV23", "dV33", "prho", "alpha">(d));
         }
-        else
-        {
-            exchangeFluidHalos(domain, get<"prho", "alpha">(d));
-        }
+        else { exchangeFluidHalos(domain, get<"prho", "alpha">(d)); }
         timer.step("mpi::synchronizeHalos");
 
         if (!iadTrioRequested_)
@@ -435,7 +432,9 @@ private:
 
     template<class... Arrays>
     void applyPermutation(const Acc& exec, std::span<const cstone::LocalIndex> ordering, std::tuple<Arrays&...> arrays)
-    { cstone::gatherArrays(exec, ordering, 0, arrays, std::tie(partitionScratch_)); }
+    {
+        cstone::gatherArrays(exec, ordering, 0, arrays, std::tie(partitionScratch_));
+    }
 
     void partition(DomainType& domain, DataType& simData, size_t nFluid)
     {
@@ -483,7 +482,9 @@ private:
 
     template<class... Vectors>
     void exchangeFluidHalos(DomainType& domain, std::tuple<Vectors&...> arrays)
-    { fluidHalos_->exchangeHalos(domain.exec(), arrays, fluidHaloSendScratch_, fluidHaloRecvScratch_); }
+    {
+        fluidHalos_->exchangeHalos(domain.exec(), arrays, fluidHaloSendScratch_, fluidHaloRecvScratch_);
+    }
 };
 
 } // namespace sphexa

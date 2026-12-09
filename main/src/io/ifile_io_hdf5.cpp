@@ -448,9 +448,9 @@ private:
     int      rank_{0};
     MPI_Comm comm_;
 
-    int64_t     firstIndex_, lastIndex_;
-    int64_t     localCount_;
-    int64_t     globalCount_;
+    int64_t firstIndex_, lastIndex_;
+    int64_t localCount_;
+    int64_t globalCount_;
 
     h5_file_t h5File_;
 };
