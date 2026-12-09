@@ -264,15 +264,15 @@ public:
         }
 
         auto replicateField = [&sfcOrder, numParticlesInFile, numParticlesSplit,
-                               this](IFileReader* reader, const std::string& key, auto& dest, T scale)
+                               this](IFileReader* reader, const std::string& key, auto& dest, auto scale)
         {
-            std::vector<T> src(numParticlesInFile), tmp(numParticlesInFile);
+            using DestVectorType = std::decay_t<decltype(dest)>::value_type;
+            std::vector<DestVectorType> src(numParticlesInFile), tmp(numParticlesInFile);
             reader->readField(key, src.data());
             cstone::gather<cstone::LocalIndex>(sfcOrder, src.data(), tmp.data());
             swap(src, tmp);
             tmp.clear();
 
-            using DestVectorType = std::decay_t<decltype(dest)>::value_type;
             std::vector<DestVectorType> outTmp(numParticlesSplit);
 #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < numParticlesInFile; ++i)
@@ -300,23 +300,7 @@ public:
             auto datasetNames = reader->datasetNames();
             auto ptypeName    = d.prefix + std::string("ptype");
             bool havePtype    = std::find(datasetNames.begin(), datasetNames.end(), ptypeName) != datasetNames.end();
-            if (havePtype)
-            {
-                using PType = std::decay_t<decltype(d.ptype)>::value_type;
-                std::vector<PType> src(numParticlesInFile), tmp(numParticlesInFile);
-                reader->readField("ptype", src.data());
-                cstone::gather<cstone::LocalIndex>(sfcOrder, src.data(), tmp.data());
-                swap(src, tmp);
-
-                std::vector<PType> outTmp(numParticlesSplit);
-#pragma omp parallel for schedule(static)
-                for (size_t i = 0; i < numParticlesInFile; ++i)
-                {
-                    size_t sIdx = numSplits * i;
-                    std::fill(outTmp.data() + sIdx, outTmp.data() + sIdx + numSplits, src[i]);
-                }
-                d.ptype = std::move(outTmp);
-            }
+            if (havePtype) { replicateField(reader, "ptype", d.ptype, 1); }
             else { cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0); }
         }
         cstone::scale(d.exec, d.vx.data(), d.vx.data() + d.vx.size(), d.x_m1.data(), d.minDt);
