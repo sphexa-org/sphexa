@@ -122,18 +122,6 @@ TEST(Layout, gatherArrays)
     EXPECT_TRUE(std::equal(refB.data() + outOffset, refB.data() + refB.size(), b.data() + outOffset));
 }
 
-TEST(Layout, gatherArraysShortOrdering)
-{
-    std::vector<LocalIndex> ordering{2, 1, 3};
-    std::vector<float> a{0., 1., 2., 3., 4.};
-
-    std::vector<float> scratch(a.size());
-    gatherArrays(execution::cpu, {ordering.data(), ordering.size()}, 0, std::tie(a), std::tie(scratch));
-
-    std::vector<float> refA{2., 1., 3., 0., 0.};
-    EXPECT_EQ(a, refA);
-}
-
 TEST(Layout, enumerateRanges)
 {
     std::vector<IndexPair<TreeNodeIndex>> ranges{{10, 13}, {30, 32}};

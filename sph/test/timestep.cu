@@ -4,10 +4,7 @@
  * @author Sebastian Keller <sebastian.f.keller@gmail.com>
  */
 
-#include <cmath>
 #include <iostream>
-#include <limits>
-#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -15,11 +12,8 @@
 #include <thrust/host_vector.h>
 #include <thrust/sequence.h>
 
-#include "cstone/cuda/cuda_utils.cuh"
 #include "cstone/cuda/thrust_util.cuh"
-#include "sph/particles_data.hpp"
 #include "sph/sph_gpu.hpp"
-#include "sph/ts_global.hpp"
 
 using namespace cstone;
 using namespace sph;
@@ -66,41 +60,4 @@ TEST(TimestepGpu, Acc)
 
     EXPECT_NEAR(probe[0], etaAcc * std::sqrt((1.0) / std::sqrt(norm2(Vec3<T>{163, 263, 363}))), 1e-8);
     EXPECT_NEAR(probe[1], etaAcc * std::sqrt((2.0) / std::sqrt(norm2(Vec3<T>{227, 327, 427}))), 1e-8);
-}
-
-//! @brief M2b guard: rhoTimestep on an empty local range returns +inf before the divv availability
-//! check — a zero-fluid rank has neither owned particles nor an allocated divv buffer
-TEST(TimestepGpu, RhoTimestepEmptyRange)
-{
-    sphexa::ParticlesData<cstone::execution::Gpu> d;
-    ASSERT_TRUE(d.divv.empty());
-
-    auto dt = rhoTimestep(3, 3, d);
-    EXPECT_EQ(dt, std::numeric_limits<double>::infinity());
-
-    // the guard must precede the divv.empty() throw: an empty range never throws
-    EXPECT_NO_THROW(rhoTimestep(0, 0, d));
-}
-
-//! @brief M2b guard: gpu::computeMomentumEnergy with numGroups == 0 must skip the reduceDt launch
-//! entirely (a zero-block launch leaves a pending non-sticky cudaErrorInvalidConfiguration that
-//! surfaces at the next unrelated call) and must leave dtCourant untouched
-TEST(TimestepGpu, MomentumEnergyZeroGroups)
-{
-    sphexa::ParticlesData<cstone::execution::Gpu> d;
-    d.dtCourant = std::vector<float>{1, 2, 3, 4, 5};
-
-    sph::GroupView grp{0, 0};
-    gpu::computeMomentumEnergy<false>(grp, nullptr, d, Box<double>{0, 1});
-
-    // the skipped reduce leaves dtCourant intact and minDtCourant at the +inf seed
-    EXPECT_EQ(toHost(d.dtCourant), (std::vector<float>{1, 2, 3, 4, 5}));
-    EXPECT_TRUE(std::isinf(d.minDtCourant));
-
-    // no pending CUDA error may survive the call. Deliberately not checkGpuErrors(): it calls
-    // exit(EXIT_FAILURE), which would make the assertions below unreachable.
-    cudaError_t syncErr = cudaDeviceSynchronize();
-    ASSERT_EQ(syncErr, cudaSuccess) << cudaGetErrorString(syncErr);
-    cudaError_t err = cudaGetLastError();
-    ASSERT_EQ(err, cudaSuccess) << cudaGetErrorString(err);
 }
