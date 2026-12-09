@@ -86,7 +86,7 @@ private:
     void applyNonFluidFraction(Dataset& simData) const
     {
         if (nonFluidFrac_ <= 0.0) { return; }
-        markNonFluidFraction(simData.hydro, nonFluidFrac_, nonFluidContiguous_, simData.comm);
+        markNonFluidFraction(simData.hydro, nonFluidFrac_, nonFluidContiguous_);
     }
 
     void runTagging(IFileReader* reader, Dataset& simData) const

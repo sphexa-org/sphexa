@@ -24,7 +24,7 @@
  */
 
 /*! @file
- * @brief MPI tests for the collective parts of the non-fluid fraction marking
+ * @brief MPI tests for the non-fluid fraction marking across ranks
  */
 
 #include <algorithm>
@@ -99,7 +99,7 @@ void setupDataset(CpuDataset& d, size_t localCount, int rank)
 
 } // namespace
 
-//! @brief the contiguous path uses the passed communicator and agrees on the global cutoff across ranks
+//! @brief the contiguous path uses the global particle count and agrees on the cutoff across ranks
 TEST(InitUtilsMpi, contiguousMarking)
 {
     int rank = 0, numRanks = 0;
@@ -109,9 +109,10 @@ TEST(InitUtilsMpi, contiguousMarking)
     const size_t localCount = 4;
     CpuDataset   d;
     setupDataset(d, localCount, rank);
+    d.numParticlesGlobal = uint64_t(localCount) * numRanks;
 
     const double frac = 0.5;
-    markNonFluidFraction(d, frac, true, MPI_COMM_WORLD);
+    markNonFluidFraction(d, frac, true);
 
     // markCount = round(frac * Ntotal): ids below it are non-fluid, regardless of the owning rank
     const uint64_t total     = uint64_t(localCount) * numRanks;
@@ -141,27 +142,7 @@ TEST(InitUtilsMpi, nanFractionThrows)
     CpuDataset d;
     setupDataset(d, 4, rank);
     const auto nan = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(markNonFluidFraction(d, nan, false, MPI_COMM_WORLD), std::runtime_error);
-}
-
-//! @brief a non-positive or non-finite smoothing length on a single rank must make *every* rank throw: the
-//! invalid-h check is reduced collectively, so the rank owning the bad h cannot throw alone and leave the other
-//! ranks behind in a subsequent collective
-TEST(InitUtilsMpi, invalidSmoothingLengthThrowsOnAllRanks)
-{
-    int rank = 0;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-
-    CpuDataset d;
-    setupDataset(d, 4, rank);
-
-    // only rank 0 owns an invalid h, but the reduction turns it into a global failure
-    if (rank == 0) { d.h[0] = 0.0; }
-    EXPECT_THROW(markNonFluidFraction(d, 0.5, false, MPI_COMM_WORLD), std::runtime_error);
-
-    // same for a non-finite h (catches a signature-blind isfinite/hMin <= 0 check)
-    if (rank == 0) { d.h[0] = std::numeric_limits<double>::infinity(); }
-    EXPECT_THROW(markNonFluidFraction(d, 0.5, false, MPI_COMM_WORLD), std::runtime_error);
+    EXPECT_THROW(markNonFluidFraction(d, nan, false), std::runtime_error);
 }
 
 //! @brief a fresh IC is marked with the CLI fraction

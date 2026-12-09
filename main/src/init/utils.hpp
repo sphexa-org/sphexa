@@ -175,30 +175,22 @@ void initFieldsAtRest(Dataset& d, double m_part)
  *
  * Default selection (contiguous = false): a function of the particle id only (rank-count independent):
  * every stride-th global id is marked non-fluid, with stride = round(1/frac). The id % stride rule
- * spreads the marked particles over the whole domain — unlike id < f*N, which for glass ICs (where id
- * follows the global SFC order) would select one spatially contiguous corner chunk. The rule only
- * realizes fractions of the form 1/stride: frac > 0.5 is rejected (stride would round to 1, marking
- * every particle), and very small fractions clamp to stride = UINT64_MAX, which degenerates to marking only
- * the particle with ordinal id 0, because ids are numbered from 0 (0 % UINT64_MAX == 0).
+ * spreads the marked particles over the whole domain, unlike id < frac*N, which for glass ICs (where id
+ * follows the global SFC order) would select one spatially contiguous corner chunk. Only fractions of
+ * the form 1/stride are realized, so frac > 0.5 is rejected (stride would round to 1).
  *
- * Contiguous selection (contiguous = true): marks exactly the ids < F * Ntotal (F = frac, Ntotal =
- * global particle count). For glass ICs this empties a rank entirely — temporary test-only variant
- * for the zero-fluid-rank config (b); never used for production mixed runs.
+ * Contiguous selection (contiguous = true): marks exactly the ids < frac * numParticlesGlobal. For glass
+ * ICs this can empty a rank entirely — temporary test-only variant for the zero-fluid-rank config.
  *
- * Idempotent for the same fraction: the selection is a pure function of the particle id, so re-marking an
- * already-marked dataset re-marks the same ids. Marks are only ever set, never cleared, so re-marking with
- * a DIFFERENT fraction unions the classes (particles marked under either rule stay non-fluid); this is
- * accepted for a debug option and not detected or rejected.
- * GPU mechanics: generateParticleIDs is
- * host-MPI code, so ids are copied D2H, the selection runs on the host and ptype is uploaded H2D — no
- * kernels, no new .cu (host TU).
+ * Idempotent for the same fraction: the selection is a pure function of the particle id, so re-marking
+ * an already-marked dataset re-marks the same ids. Marks are only ever set, never cleared, so re-marking
+ * with a different fraction unions the classes (accepted for a debug option, not detected).
  *
- * Requires the ptype particle-class field: only the ve-pt propagator conserves ptype, i.e. it is the only
- * propagator for which the field gets allocated in ParticlesData::resize. With any other propagator ptype
- * is an empty vector, so this function throws instead of writing out of bounds / passing a nullptr to CUDA.
+ * Requires the ptype field, which only the ve-pt propagator allocates. Ids and ptype are copied to the
+ * host (D2H on GPU), the selection runs on the host and ptype is uploaded back (H2D on GPU).
  */
 template<class Dataset>
-void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_Comm comm = MPI_COMM_WORLD)
+void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false)
 {
     if (std::isnan(frac) || frac < 0.0 || frac > 1.0)
     {
@@ -242,12 +234,7 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
 
     if (contiguous)
     {
-        int numRanks = 0;
-        MPI_Comm_size(comm, &numRanks);
-        std::vector<uint64_t> ranksLocalParticles(numRanks);
-        MPI_Allgather(&localCount, 1, MpiType<uint64_t>{}, ranksLocalParticles.data(), 1, MpiType<uint64_t>{}, comm);
-        uint64_t globalCount = std::accumulate(ranksLocalParticles.begin(), ranksLocalParticles.end(), uint64_t(0));
-        uint64_t markCount   = frac * globalCount + 0.5;
+        uint64_t markCount = frac * d.numParticlesGlobal + 0.5;
         for (size_t i = 0; i < localCount; ++i)
         {
             if ((idHost[i] & idOrdinalMask) < markCount) { ptypeHost[i] = 1; }
@@ -255,30 +242,15 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false, MPI_
     }
     else
     {
-        constexpr uint64_t u64Max  = std::numeric_limits<uint64_t>::max();
-        double             invFrac = 1.0 / frac;
-        uint64_t stride = invFrac >= static_cast<double>(u64Max) ? u64Max : static_cast<uint64_t>(invFrac + 0.5);
+        // 1/frac can exceed the uint64 range for tiny fractions; clamp to avoid UB. With stride = u64Max,
+        // only ordinal id 0 is marked (0 % u64Max == 0).
+        double   invFrac = 1.0 / frac;
+        uint64_t stride  = invFrac + 0.5 >= double(std::numeric_limits<uint64_t>::max())
+                               ? std::numeric_limits<uint64_t>::max()
+                               : uint64_t(invFrac + 0.5);
         for (size_t i = 0; i < localCount; ++i)
         {
             if ((idHost[i] & idOrdinalMask) % stride == 0) { ptypeHost[i] = 1; }
-        }
-    }
-
-    {
-        int localInvalid = 0;
-        if (localCount > 0)
-        {
-            auto [hMin, hMax] = cstone::minMax(d.exec, cstone::rawPtr(d.h), cstone::rawPtr(d.h) + localCount);
-            if (not std::isfinite(hMin) || not std::isfinite(hMax) || hMin <= 0) { localInvalid = 1; }
-        }
-
-        int globalInvalid  = localInvalid;
-        int mpiInitialized = 0;
-        MPI_Initialized(&mpiInitialized);
-        if (mpiInitialized) { MPI_Allreduce(&localInvalid, &globalInvalid, 1, MPI_INT, MPI_MAX, comm); }
-        if (globalInvalid)
-        {
-            throw std::runtime_error("markNonFluidFraction: IC smoothing lengths are not finite/positive\n");
         }
     }
 
