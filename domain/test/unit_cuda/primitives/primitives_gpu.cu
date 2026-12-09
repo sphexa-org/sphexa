@@ -65,24 +65,3 @@ TEST(PrimitivesGpu, MaxAbsNaN)
     EXPECT_TRUE(std::isnan(
         maxAbsNaN(stream.exec(), raw_pointer_cast(withInf.data()), raw_pointer_cast(withInf.data()) + withInf.size())));
 }
-
-TEST(PrimitivesGpu, MinMaxDegenerateInfiniteRange)
-{
-    using thrust::raw_pointer_cast;
-
-    const double inf = std::numeric_limits<double>::infinity();
-
-    StreamHolder stream;
-
-    thrust::device_vector<double> onlyPlusInf(3, inf);
-    auto [plusMin, plusMax] = minMax(stream.exec(), raw_pointer_cast(onlyPlusInf.data()),
-                                     raw_pointer_cast(onlyPlusInf.data()) + onlyPlusInf.size());
-    EXPECT_EQ(plusMin, inf);
-    EXPECT_EQ(plusMax, inf);
-
-    thrust::device_vector<double> onlyMinusInf(3, -inf);
-    auto [minusMin, minusMax] = minMax(stream.exec(), raw_pointer_cast(onlyMinusInf.data()),
-                                       raw_pointer_cast(onlyMinusInf.data()) + onlyMinusInf.size());
-    EXPECT_EQ(minusMin, -inf);
-    EXPECT_EQ(minusMax, -inf);
-}

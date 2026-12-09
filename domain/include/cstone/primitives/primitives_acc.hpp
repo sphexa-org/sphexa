@@ -16,8 +16,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cassert>
-#include <limits>
 #include <span>
 
 #include "cstone/execution.hpp"
@@ -63,19 +61,8 @@ std::tuple<T, T> minMax(execution::Cpu, const T* first, const T* last)
 {
     assert(last >= first);
 
-    if (first == last) { return std::make_tuple(std::numeric_limits<T>::max(), std::numeric_limits<T>::lowest()); }
-
-    T minimum, maximum;
-    if constexpr (std::numeric_limits<T>::has_infinity)
-    {
-        minimum = std::numeric_limits<T>::infinity();
-        maximum = -std::numeric_limits<T>::infinity();
-    }
-    else
-    {
-        minimum = std::numeric_limits<T>::max();
-        maximum = std::numeric_limits<T>::lowest();
-    }
+    T minimum = INFINITY;
+    T maximum = -INFINITY;
 
 #pragma omp parallel for reduction(min : minimum) reduction(max : maximum)
     for (size_t pi = 0; pi < std::size_t(last - first); pi++)
