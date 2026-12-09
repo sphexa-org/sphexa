@@ -49,8 +49,6 @@ public:
     {
     }
 
-    MPI_Comm comm() const { return comm_; }
-
     /*! @brief Determine halo send/receive indices by informing remote notes which halos are required locally
      *
      * @param[in]  leaves      (focus) tree leaves
@@ -112,9 +110,6 @@ public:
             },
             arrays);
     }
-
-    const SendList& outgoing() const { return outgoingHaloIndices_; }
-    const RecvList& incoming() const { return incomingHaloIndices_; }
 
 private:
     int myRank_;
