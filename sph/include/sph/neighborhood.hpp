@@ -1,6 +1,7 @@
 #pragma once
 
 #include <compare>
+#include <optional>
 #include <stdexcept>
 #include <variant>
 
@@ -32,7 +33,8 @@ struct NeighborhoodData
     void disableNeighborLists() { useNeighborLists = false; }
 
     template<class Dataset, class T>
-    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool /* subgroups */)
+    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool /* subgroups */,
+               std::optional<cstone::LocalIndex> totalBodies = std::nullopt)
     {
         neighborhood.emplace<0>();
 
@@ -45,10 +47,14 @@ struct NeighborhoodData
         else
             builder = cstone::ijloop::CpuAlwaysTraverseNeighborhoodBuilder{d.ngmax};
 
+        //! totalBodies is only supplied when the caller's particle count differs from the buffer size
+        //! (e.g. the fluid-compacted count); 0 is a legitimate value, hence the explicit optional
+        cstone::LocalIndex numBodies = totalBodies.value_or(d.size());
+
         std::visit(
             [&](auto const& nb)
             {
-                neighborhood = nb.build(cstone::execution::cpu, d.treeView, box, d.size(), groups, d.x.data(),
+                neighborhood = nb.build(cstone::execution::cpu, d.treeView, box, numBodies, groups, d.x.data(),
                                         d.y.data(), d.z.data(), d.h.data());
             },
             builder);

@@ -31,15 +31,20 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "cstone/cuda/cuda_utils.hpp"
 #include "cstone/primitives/gather.hpp"
 #include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/primitives/mpi_wrappers.hpp"
 #include "cstone/sfc/sfc.hpp"
+#include "io/id_tag_utils.hpp"
 #include "io/ifile_io.hpp"
 #include "init/settings.hpp"
 
@@ -89,7 +94,8 @@ void readTemplateBlock(const std::string& block, IFileReader* reader, Vector& x,
 }
 
 //! @brief read file attributes into an associative container
-void readFileAttributes(InitSettings& settings, const std::string& settingsFile, IFileReader* reader, bool verbose)
+inline void readFileAttributes(InitSettings& settings, const std::string& settingsFile, IFileReader* reader,
+                               bool verbose)
 {
     if (not settingsFile.empty())
     {
@@ -163,6 +169,97 @@ void initFieldsAtRest(Dataset& d, double m_part)
     cstone::fill(d.exec, d.temp.begin(), d.temp.end(), 0.0);
 
     generateParticleIDs(d.exec, d.id);
+}
+
+/*! @brief mixed-IC mechanism: mark a fraction of the particles non-fluid (per-init option)
+ *
+ * Default selection (contiguous = false): a function of the particle id only (rank-count independent):
+ * every stride-th global id is marked non-fluid, with stride = round(1/frac). The id % stride rule
+ * spreads the marked particles over the whole domain, unlike id < frac*N, which for glass ICs (where id
+ * follows the global SFC order) would select one spatially contiguous corner chunk. Only fractions of
+ * the form 1/stride are realized, so frac > 0.5 is rejected (stride would round to 1).
+ *
+ * Contiguous selection (contiguous = true): marks exactly the ids < frac * numParticlesGlobal. For glass
+ * ICs this can empty a rank entirely — temporary test-only variant for the zero-fluid-rank config.
+ *
+ * Idempotent for the same fraction: the selection is a pure function of the particle id, so re-marking
+ * an already-marked dataset re-marks the same ids. Marks are only ever set, never cleared, so re-marking
+ * with a different fraction unions the classes (accepted for a debug option, not detected).
+ *
+ * Requires the ptype field, which only the ve-pt propagator allocates. Ids and ptype are copied to the
+ * host (D2H on GPU), the selection runs on the host and ptype is uploaded back (H2D on GPU).
+ */
+template<class Dataset>
+void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false)
+{
+    if (std::isnan(frac) || frac < 0.0 || frac > 1.0)
+    {
+        throw std::runtime_error("nonfluid fraction must be in [0:1]\n");
+    }
+    if (frac == 0.0) { return; }
+    if (frac > 0.5 && not contiguous)
+    {
+        throw std::runtime_error("nonfluid fraction > 0.5 requires contiguous selection (--nonfluid-contiguous): "
+                                 "the id % stride rule cannot realize it (stride rounds to 1, i.e. every particle "
+                                 "marked)\n");
+    }
+    if (not d.isAllocated("ptype"))
+    {
+        throw std::runtime_error("nonfluid fraction requires the particle-class field 'ptype', which is only "
+                                 "allocated by the 've-pt' propagator; the selected propagator does not allocate "
+                                 "'ptype'. Use --prop ve-pt or drop --nonfluid-frac\n");
+    }
+    if (d.ptype.size() != d.id.size())
+    {
+        throw std::runtime_error("markNonFluidFraction: ptype has " + std::to_string(d.ptype.size()) +
+                                 " entries, but there are " + std::to_string(d.id.size()) + " particles\n");
+    }
+
+    size_t                localCount = d.id.size();
+    std::vector<uint64_t> idHost(localCount);
+    std::vector<uint8_t>  ptypeHost(localCount);
+    if constexpr (Dataset::useGpu)
+    {
+        cstone::memcpyD2HAsync(d.exec, cstone::rawPtr(d.id), localCount, idHost.data());
+        cstone::memcpyD2HAsync(d.exec, cstone::rawPtr(d.ptype), localCount, ptypeHost.data());
+        cstone::syncGpu(d.exec);
+    }
+    else
+    {
+        std::copy(d.id.begin(), d.id.end(), idHost.begin());
+        std::copy(d.ptype.begin(), d.ptype.end(), ptypeHost.begin());
+    }
+
+    constexpr uint64_t idOrdinalMask = ~(taggingCheckMask | (uint64_t(1) << IDLayout::iadRegBit));
+
+    if (contiguous)
+    {
+        uint64_t markCount = frac * d.numParticlesGlobal + 0.5;
+        for (size_t i = 0; i < localCount; ++i)
+        {
+            if ((idHost[i] & idOrdinalMask) < markCount) { ptypeHost[i] = 1; }
+        }
+    }
+    else
+    {
+        // 1/frac can exceed the uint64 range for tiny fractions; clamp to avoid UB. With stride = u64Max,
+        // only ordinal id 0 is marked (0 % u64Max == 0).
+        double   invFrac = 1.0 / frac;
+        uint64_t stride  = invFrac + 0.5 >= double(std::numeric_limits<uint64_t>::max())
+                               ? std::numeric_limits<uint64_t>::max()
+                               : uint64_t(invFrac + 0.5);
+        for (size_t i = 0; i < localCount; ++i)
+        {
+            if ((idHost[i] & idOrdinalMask) % stride == 0) { ptypeHost[i] = 1; }
+        }
+    }
+
+    if constexpr (Dataset::useGpu)
+    {
+        cstone::memcpyH2DAsync(d.exec, ptypeHost.data(), localCount, cstone::rawPtr(d.ptype));
+        cstone::syncGpu(d.exec);
+    }
+    else { std::copy(ptypeHost.begin(), ptypeHost.end(), d.ptype.begin()); }
 }
 
 //! @brief Used to read the default values of dataset attributes

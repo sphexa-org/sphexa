@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "cstone/traversal/groups.hpp"
 
 #include "sph/find_neighbors_gpu.hpp"
@@ -11,11 +13,12 @@ namespace sph
 {
 
 inline void findNeighborsSfc(const GroupView& groups, sphexa::ParticlesData<cstone::execution::Cpu>& d,
-                             const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups = false)
+                             const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups = false,
+                             std::optional<cstone::LocalIndex> totalBodies = std::nullopt)
 {
     if (d.ng0 > d.ngmax) { throw std::runtime_error("ng0 should be smaller than ngmax\n"); }
 
-    d.neighborhood.build(groups, d, box, subgroups);
+    d.neighborhood.build(groups, d, box, subgroups, totalBodies);
 }
 
 using cstone::LocalIndex;

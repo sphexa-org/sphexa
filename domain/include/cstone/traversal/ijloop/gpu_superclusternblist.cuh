@@ -131,6 +131,8 @@ struct GpuSuperclusterNbListNeighborhood
                       "superclusters must not be larger than the particle groups");
         static_assert(GroupSize % Config::superclusterSize == 0, "particle groups must consist of whole superclusters");
 
+        if (firstBody == lastBody) return {*this, {}, 0};
+
         // the group view must describe the same body range the neighborhood was built for; group indices are relative
         // to firstBody, which is supercluster-aligned, so active groups map directly to ranges of superclusters
         assert(groups.firstBody + firstValidBody == firstBody);
@@ -161,7 +163,7 @@ protected:
                 const LocalIndex numISuperclusters) const
     {
         const LocalIndex numBodies = lastBody - firstBody;
-        if (numBodies == 0) return;
+        if (numBodies == 0 || numISuperclusters == 0) return;
 
         // modify particle pointers to adhere to supercluster-aligned indexing
         util::for_each_tuple([&](auto& ptr) { ptr -= firstValidBody; }, ijData.input);
@@ -279,7 +281,7 @@ struct GpuSuperclusterNbListNeighborhoodBuilder
                       "superclusters must not be larger than the particle groups");
         static_assert(GroupSize % Config::superclusterSize == 0, "particle groups must consist of whole superclusters");
 
-        if (totalBodies == 0) return {};
+        if (totalBodies == 0 || groups.firstBody == groups.lastBody) return {};
 
         // align particle indices to cluster boundaries: insert invalid particles at the beginning of the particle
         // array, to make sure particle with index firstBody is the first particle of a supercluster

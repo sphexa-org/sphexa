@@ -23,7 +23,8 @@ struct DeviceNeighborhoodData
     void disableNeighborLists();
 
     template<class Dataset, class T>
-    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups);
+    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups,
+               std::optional<cstone::LocalIndex> totalBodies = std::nullopt);
 
     template<class... Args>
     void ijLoop(cstone::ijloop::IjLoopData<Args...>) const;
@@ -42,7 +43,8 @@ using ClusteredNeighborhoodBuilder =
 struct DeviceNeighborhoodData::Impl
 {
     template<class Dataset, class T>
-    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups)
+    void build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups,
+               std::optional<cstone::LocalIndex> totalBodies)
     {
         //! a view is an active subset of the fixed groups iff it has a non-null list of active groups
         //! that contains fewer groups than the full range [firstBody:lastBody); otherwise rebuild the full neighborhood
@@ -81,10 +83,13 @@ struct DeviceNeighborhoodData::Impl
             }
             else { builder = cstone::ijloop::GpuAlwaysTraverseNeighborhoodBuilder{d.ngmax}; }
 
+            //! totalBodies is only supplied when the caller's particle count differs from the buffer size;
+            //! 0 is a legitimate value, hence the explicit optional
+            cstone::LocalIndex numBodies = totalBodies.value_or(d.size());
             std::visit(
                 [&](auto const& nb)
                 {
-                    neighborhood = nb.build(cstone::execution::gpuDefaultStream, d.treeView, box, d.size(), groups,
+                    neighborhood = nb.build(cstone::execution::gpuDefaultStream, d.treeView, box, numBodies, groups,
                                             rawPtr(d.x), rawPtr(d.y), rawPtr(d.z), rawPtr(d.h));
                 },
                 builder);
@@ -113,10 +118,11 @@ struct DeviceNeighborhoodData::Impl
 };
 
 template<class Dataset, class T>
-void DeviceNeighborhoodData::build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups)
+void DeviceNeighborhoodData::build(const GroupView& groups, Dataset& d, const cstone::Box<T>& box, bool subgroups,
+                                   std::optional<cstone::LocalIndex> totalBodies)
 {
     assert(impl);
-    impl->build(groups, d, box, subgroups);
+    impl->build(groups, d, box, subgroups, totalBodies);
 }
 
 template<class... Args>

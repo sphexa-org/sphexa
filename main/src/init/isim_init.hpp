@@ -39,6 +39,7 @@
 #include "sphexa/simulation_data.hpp"
 
 #include "settings.hpp"
+#include "utils.hpp"
 #include "io/id_tag_utils.hpp"
 
 namespace sphexa
@@ -53,11 +54,18 @@ public:
     {
     }
 
+    void setNonFluidFraction(double frac, bool contiguous)
+    {
+        nonFluidFrac_       = frac;
+        nonFluidContiguous_ = contiguous;
+    }
+
     cstone::Box<typename Dataset::RealType> init(int rank, int numRanks, size_t cbrtNumPart, Dataset& d,
                                                  IFileReader* reader) const
     {
         auto box = initImpl(rank, numRanks, cbrtNumPart, d, reader);
         runTagging(reader, d);
+        applyNonFluidFraction(d);
         return box;
     }
 
@@ -71,6 +79,15 @@ protected:
 
 private:
     std::string settingsFile_;
+
+    double nonFluidFrac_       = 0.0;
+    bool   nonFluidContiguous_ = false;
+
+    void applyNonFluidFraction(Dataset& simData) const
+    {
+        if (nonFluidFrac_ <= 0.0) { return; }
+        markNonFluidFraction(simData.hydro, nonFluidFrac_, nonFluidContiguous_);
+    }
 
     void runTagging(IFileReader* reader, Dataset& simData) const
     {

@@ -5,11 +5,12 @@ namespace sph
 {
 
 void findNeighborsSfc(const GroupView& groups, sphexa::ParticlesData<cstone::execution::Gpu>& d,
-                      const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups)
+                      const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups,
+                      std::optional<cstone::LocalIndex> totalBodies)
 {
     if (d.ng0 > d.ngmax) { throw std::runtime_error("ng0 should be smaller than ngmax\n"); }
 
-    d.neighborhood.build(groups, d, box, subgroups);
+    d.neighborhood.build(groups, d, box, subgroups, totalBodies);
 }
 
 using cstone::GpuConfig;
