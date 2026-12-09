@@ -50,12 +50,13 @@
  * recompute keys from the positions and resurrect them (identical to ve). Conserved totals
  * (mass/energy) intentionally drop while removals occur.
  *
- * SPH quantities of non-fluid particles are not computed (they are outside the fluid-compacted range):
- * rho, p, prho and c are overwritten with the 0 placeholder before output (zeroNonFluidEOS), and the
- * requested divv/curlv/gradh are zeroed in computeForces step 9 (compacted tail). The remaining fluid-only
- * quantities (xm, nc, c11..c33, dV11..dV33, dtCourant) are stale/undefined for non-fluid particles and are
- * not part of the output set;
- * the default output fields therefore hold only finite values and shared observables are not ptype-filtered.
+ * SPH quantities of non-fluid particles are not computed (they are outside the fluid-compacted range) and
+ * are left undefined: stale content from earlier phases, or finite garbage, ±inf or NaN where a
+ * full-range EOS divides by the stale/uninitialized kx/xm/gradh (m is the true, non-zero mass). Dumps
+ * write them as-is, there is no placeholder.
+ * Only quantities whose zero is the truth are initialized in computeForces step 9: the accelerations
+ * (gravity accumulator) and nc (no SPH neighbors). Consumers must mask with ptype, which is always part
+ * of a ve-pt dump (saveFields enforces it); the shared observables are not ptype-filtered.
  *
  * @author Felix Thaler <thaler@cscs.ch>
  */
@@ -266,7 +267,8 @@ public:
         //! rho/p are dumped: those are not produced by the SPH step, so saveFields recomputes the EOS,
         //! which needs a valid gradh (re-acquiring a released one would alias stale cIJ data).
         //! prho/c deliberately do NOT trigger the trio: the phase-7 EOS already leaves them valid for
-        //! fluid particles, so saveFields only has to zero their non-fluid slots before writing.
+        //! fluid particles, and saveFields writes them as-is - the non-fluid slots are undefined and are
+        //! dumped unmasked, see the file header.
         //! The trio stays out of DependentFields: its one halo exchange (divv) uses the fluid pattern.
         using HydroData = std::decay_t<decltype(d)>;
         auto isOutput   = [&d](const char* name)
@@ -456,8 +458,8 @@ public:
         timer.step("MomentumAndEnergy");
         pmReader.step();
 
-        //! @brief step 9: zero the non-fluid accelerations in the compacted tail, then restore the
-        //! full SFC layout before gravity (a full-layout routine)
+        //! @brief step 9: zero the non-fluid accelerations and neighbor counts in the compacted tail,
+        //! then restore the full SFC layout before gravity (a full-layout routine)
         //!
         //! Gravity accumulates into ax/ay/az, and phase 7 wrote fluid accelerations only, so the
         //! non-fluid slots hold sync/halo-exchange scratch garbage (ax is also the exchange send
@@ -474,19 +476,11 @@ public:
         cstone::fill(domain.exec(), cstone::rawPtr(d.ay) + nFluid, cstone::rawPtr(d.ay) + bufSize, HydroType(0));
         cstone::fill(domain.exec(), cstone::rawPtr(d.az) + nFluid, cstone::rawPtr(d.az) + bufSize, HydroType(0));
 
-        //! @brief same placeholder for the requested IAD trio: phase 7 wrote divv/curlv/gradh over the fluid
-        //! range only, so their non-fluid slots hold stale (potentially NaN) values. The trio is permuted and
-        //! full-length iff iadTrioRequested_ (otherwise it is released/zero-length here), and unpartition_
-        //! scatters the zeros to the non-fluid slots of the full SFC layout, where saveFields dumps them.
-        if (iadTrioRequested_)
-        {
-            cstone::fill(domain.exec(), cstone::rawPtr(d.divv) + nFluid, cstone::rawPtr(d.divv) + bufSize,
-                         HydroType(0));
-            cstone::fill(domain.exec(), cstone::rawPtr(d.curlv) + nFluid, cstone::rawPtr(d.curlv) + bufSize,
-                         HydroType(0));
-            cstone::fill(domain.exec(), cstone::rawPtr(d.gradh) + nFluid, cstone::rawPtr(d.gradh) + bufSize,
-                         HydroType(0));
-        }
+        //! @brief same fill for the neighbor count: nc is only computed over the fluid range, but the
+        //! observables reduce it over all owned particles into d.totalNeighbors. 0 is the true value for a
+        //! gravity-only particle (no SPH neighbors), so this keeps the diagnostic correct; nc is in the
+        //! fixed gather list, so unpartition_ scatters the zeros with the particles.
+        cstone::fill(domain.exec(), cstone::rawPtr(d.nc) + nFluid, cstone::rawPtr(d.nc) + bufSize, 0u);
 
         unpartition_(domain, simData);
         timer.step("partitionRestore");
@@ -575,21 +569,24 @@ public:
             throw std::runtime_error("ve-pt output requires 'ptype' in the field list, add it to -f");
         }
 
-        const int prhoIdx = cstone::getFieldIndex("prho", HydroData::fieldNames);
-        const int cIdx    = cstone::getFieldIndex("c", HydroData::fieldNames);
-        const int rhoIdx  = cstone::getFieldIndex("rho", HydroData::fieldNames);
-        const int pIdx    = cstone::getFieldIndex("p", HydroData::fieldNames);
+        // rho and p are not allocated during the step (not in DependentFields), so the phase-7 EOS never
+        // writes them: when requested, they are acquired below and the EOS is evaluated over the owned
+        // range. That needs a valid gradh, which the trio trigger in computeForces keeps alive in exactly
+        // that case.
+        const int rhoIdx = cstone::getFieldIndex("rho", HydroData::fieldNames);
+        const int pIdx   = cstone::getFieldIndex("p", HydroData::fieldNames);
 
         auto isOutputField = [&indicesDone](int fieldIdx)
         { return std::find(indicesDone.begin(), indicesDone.end(), fieldIdx) != indicesDone.end(); };
 
-        auto output = [&](bool deferEosTemporaries)
+        // captured before the first pass, which erases every written field from indicesDone
+        const bool rhoPOutput = isOutputField(rhoIdx) || isOutputField(pIdx);
+
+        auto output = [&]()
         {
             for (int i = int(indicesDone.size()) - 1; i >= 0; --i)
             {
                 int fidx = indicesDone[i];
-                // keep prho/c pending until the EOS pass has sanitized them for non-fluid particles
-                if (deferEosTemporaries && (fidx == prhoIdx || fidx == cIdx)) { continue; }
                 if (d.isAllocated(fidx))
                 {
                     int column = std::find(d.outputFieldIndices.begin(), d.outputFieldIndices.end(), fidx) -
@@ -607,31 +604,34 @@ public:
             }
         };
 
-        // first output pass: write everything allocated at the end of computeForces(), except prho/c which
-        // are sanitized by the EOS pass below.
-        output(true);
+        // first output pass: everything allocated at the end of computeForces(). The requested
+        // divv/curlv/gradh are permanently allocated, phase-7-written over the fluid range and attached by
+        // the phase-9 restore, so they are written directly here; prho/c are likewise valid for fluid
+        // particles. Undefined (stale/inf/NaN) values in the non-fluid slots are written as-is, see the
+        // file header.
+        output();
 
-        // second output pass: sanitize (and, where rho/p are requested, recompute) the EOS outputs.
-        bool prhoCOutput = isOutputField(prhoIdx) || isOutputField(cIdx);
-        bool rhoPOutput  = isOutputField(rhoIdx) || isOutputField(pIdx);
-        if (prhoCOutput || rhoPOutput)
+        // second output pass: rho/p are not allocated during the step and were skipped above. Acquire them
+        // from released scratch and evaluate the EOS over the owned range, which also overwrites the
+        // non-fluid slots (kx/m/xm/gradh are zero there) with the documented undefined values. prho/c are
+        // overwritten too, but they were already written in the first pass, so that never reaches the
+        // dump. The isothermal/polytropic EOS additionally set temp = 0 over the owned range.
+        if (rhoPOutput)
         {
             release(d, "c11", "c12");
             acquire(d, "rho", "p");
-            if (rhoPOutput)
-            {
-                computeEOS(first, last, d);
-            }
-            zeroNonFluidEOS(first, last, d);
-            output(false);
+            computeEOS(first, last, d);
+            output();
             release(d, "rho", "p");
             acquire(d, "c11", "c12");
         }
 
         /* The following data is now lost and no longer available in the integration step
-         *  c11, c12: hold the rho/p scratch (or zeroed non-fluid entries) in [first:last); harmless,
-         *            nothing consumes cij before the next IAD
-         *  prho, c: written sanitized by the second pass above and still allocated
+         *  c11, c12: hold the rho/p scratch (or the EOS values written by the second pass) in [first:last);
+         *            harmless, nothing consumes cij before the next IAD
+         *  prho, c: the second pass (if any) overwrote their non-fluid slots with the EOS's undefined
+         *           values (inf/NaN); the fluid values are unchanged and are rewritten in the next
+         *           phase-7 EOS
          */
 
         if (!indicesDone.empty() && Base::rank_ == 0)
