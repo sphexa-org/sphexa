@@ -190,36 +190,5 @@ void zeroNonFluidEOS(size_t first, size_t last, const Tp* ptype, Th* rho, Th* p,
 ZERO_NON_FLUID_EOS(double, uint8_t);
 ZERO_NON_FLUID_EOS(float, uint8_t);
 
-template<class Tp, class Th>
-__global__ void cudaZeroNonFluidFields(size_t first, size_t last, const Tp* ptype, Th* f1, Th* f2, Th* f3)
-{
-    unsigned i = first + blockDim.x * blockIdx.x + threadIdx.x;
-    if (i >= last) return;
-
-    // non-fluid particles have no value for these fields, 0 is a placeholder (see zeroNonFluidEOS)
-    if (ptype[i] != 0)
-    {
-        f1[i] = 0;
-        f2[i] = 0;
-        f3[i] = 0;
-    }
-}
-
-template<class Tp, class Th>
-void zeroNonFluidFields(size_t first, size_t last, const Tp* ptype, Th* f1, Th* f2, Th* f3)
-{
-    if (first == last) { return; }
-    unsigned numThreads = 256;
-    unsigned numBlocks  = cstone::iceil(last - first, numThreads);
-    cudaZeroNonFluidFields<<<numBlocks, numThreads>>>(first, last, ptype, f1, f2, f3);
-    checkGpuErrors(cudaDeviceSynchronize());
-}
-
-#define ZERO_NON_FLUID_FIELDS(Th, Tp)                                                                                  \
-    template void zeroNonFluidFields(size_t first, size_t last, const Tp* ptype, Th* f1, Th* f2, Th* f3)
-
-ZERO_NON_FLUID_FIELDS(double, uint8_t);
-ZERO_NON_FLUID_FIELDS(float, uint8_t);
-
 } // namespace gpu
 } // namespace sph

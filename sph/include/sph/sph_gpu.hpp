@@ -67,10 +67,6 @@ template<class Tp, class Th>
 extern void zeroNonFluidEOS(size_t firstParticle, size_t lastParticle, const Tp* ptype, Th* rho, Th* p, Th* prho,
                             Th* c);
 
-//! @brief overwrite the non-fluid slots of three same-typed fields with 0 (dump placeholder, see zeroNonFluidEOS)
-template<class Tp, class Th>
-extern void zeroNonFluidFields(size_t firstParticle, size_t lastParticle, const Tp* ptype, Th* f1, Th* f2, Th* f3);
-
 template<class Dataset>
 extern void computeIdealGasEOS_HydroStd(size_t firstParticle, size_t lastParticle, Dataset& d);
 

@@ -51,9 +51,10 @@
  * (mass/energy) intentionally drop while removals occur.
  *
  * SPH quantities of non-fluid particles are not computed (they are outside the fluid-compacted range):
- * rho, p, prho and c are overwritten with the 0 placeholder before output (zeroNonFluidEOS), as are the
- * requested divv/curlv/gradh (zeroNonFluidIad_). The remaining fluid-only quantities (xm, nc, c11..c33,
- * dV11..dV33, dtCourant) are stale/undefined for non-fluid particles and are not part of the output set;
+ * rho, p, prho and c are overwritten with the 0 placeholder before output (zeroNonFluidEOS), and the
+ * requested divv/curlv/gradh are zeroed in computeForces step 9 (compacted tail). The remaining fluid-only
+ * quantities (xm, nc, c11..c33, dV11..dV33, dtCourant) are stale/undefined for non-fluid particles and are
+ * not part of the output set;
  * the default output fields therefore hold only finite values and shared observables are not ptype-filtered.
  *
  * @author Felix Thaler <thaler@cscs.ch>
@@ -479,6 +480,20 @@ public:
         cstone::fill(domain.exec(), cstone::rawPtr(d.ay) + nFluid, cstone::rawPtr(d.ay) + bufSize, HydroType(0));
         cstone::fill(domain.exec(), cstone::rawPtr(d.az) + nFluid, cstone::rawPtr(d.az) + bufSize, HydroType(0));
 
+        //! @brief same placeholder for the requested IAD trio: phase 7 wrote divv/curlv/gradh over the fluid
+        //! range only, so their non-fluid slots hold stale (potentially NaN) values. The trio is permuted and
+        //! full-length iff iadTrioRequested_ (otherwise it is released/zero-length here), and unpartition_
+        //! scatters the zeros to the non-fluid slots of the full SFC layout, where saveFields dumps them.
+        if (iadTrioRequested_)
+        {
+            cstone::fill(domain.exec(), cstone::rawPtr(d.divv) + nFluid, cstone::rawPtr(d.divv) + bufSize,
+                         HydroType(0));
+            cstone::fill(domain.exec(), cstone::rawPtr(d.curlv) + nFluid, cstone::rawPtr(d.curlv) + bufSize,
+                         HydroType(0));
+            cstone::fill(domain.exec(), cstone::rawPtr(d.gradh) + nFluid, cstone::rawPtr(d.gradh) + bufSize,
+                         HydroType(0));
+        }
+
         unpartition_(domain, simData);
         timer.step("partitionRestore");
 
@@ -605,15 +620,10 @@ public:
             }
         };
 
-        // zero the non-fluid slots of the requested IAD trio: phase 7 writes divv/curlv/gradh over the
-        // fluid range only, so their non-fluid slots hold stale (potentially NaN) values. Same placeholder
-        // contract as zeroNonFluidEOS for rho/p/prho/c.
-        zeroNonFluidIad_(first, last, simData);
-
         // first output pass: write everything allocated at the end of computeForces(), except prho/c which
-        // are sanitized by the EOS pass below. The requested divv/curlv/gradh are permanently allocated and
-        // phase-7-written, so they are attached by the phase-9 restore and written directly here (no
-        // recompute pass)
+        // are sanitized by the EOS pass below. The requested divv/curlv/gradh are permanently allocated,
+        // phase-7-written over the fluid range and zeroed in the step-9 compacted tail, so they are attached
+        // by the phase-9 restore and written directly here (no recompute pass)
         output(true);
 
         // second output pass: sanitize (and, where rho/p are requested, recompute) the EOS outputs.
@@ -659,42 +669,6 @@ public:
     }
 
 private:
-    //! @brief overwrite the non-fluid slots of the requested divv/curlv/gradh trio with 0 before output
-    //!
-    //! Non-fluid particles are outside the fluid-compacted range the IAD kernels run on, so their trio
-    //! entries are stale (zero-initialized after a resize, otherwise whatever the buffer donation left
-    //! there) and can be NaN. The trio is only allocated when it is an output (iadTrioRequested_), so the
-    //! caller guard is cheap. GPU path: sph::gpu::zeroNonFluidFields (eos_gpu.cu).
-    void zeroNonFluidIad_(size_t first, size_t last, DataType& simData)
-    {
-        auto& d = simData.hydro;
-        if (not iadTrioRequested_ || first >= last) { return; }
-        if (d.ptype.size() < last || d.divv.size() < last || d.curlv.size() < last || d.gradh.size() < last) { return; }
-
-        if constexpr (cstone::execution::HaveGpu<Acc>{})
-        {
-            sph::gpu::zeroNonFluidFields(first, last, cstone::rawPtr(d.ptype), cstone::rawPtr(d.divv),
-                                         cstone::rawPtr(d.curlv), cstone::rawPtr(d.gradh));
-        }
-        else
-        {
-            const auto* ptype = d.ptype.data();
-            auto*       divv  = d.divv.data();
-            auto*       curlv = d.curlv.data();
-            auto*       gradh = d.gradh.data();
-#pragma omp parallel for schedule(static)
-            for (size_t i = first; i < last; ++i)
-            {
-                if (ptype[i] != 0)
-                {
-                    divv[i]  = 0;
-                    curlv[i] = 0;
-                    gradh[i] = 0;
-                }
-            }
-        }
-    }
-
     //! @brief the fixed partition gather set, keys first, in sync gather order; ptype rides in ConservedFields
     auto fixedGatherList(DataType& simData)
     {
