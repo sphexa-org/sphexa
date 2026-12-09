@@ -35,7 +35,7 @@
  * stable partition of the full SFC-ordered buffer; the full SFC layout is restored with the cached
  * inverse permutation before gravity and output. The two index spaces are the largest bug source:
  * exactly four layout transitions per step (computeForces steps 4/9, integrate steps 3/4), all via
- * the partition_/unpartition_ helper pair.
+ * the partition/unpartition helper pair.
  *
  * Unconverged fluid particles (nc <= 1 after the h update, where the self-inclusive nc makes this
  * "no fluid neighbor") are removed at the next sync when removeUnconvergedParticles is set — the
@@ -228,7 +228,7 @@ public:
                                       fluidLayoutHost_);
         timer.step("mpi::exchangeRequests");
 
-        partition_(domain, simData, nFluid);
+        partition(domain, simData, nFluid);
         timer.step("partition");
 
         auto fluidTreeView   = domain.octreeProperties();
@@ -249,12 +249,12 @@ public:
         computeXMass(d, domain.box());
         timer.step("XMass");
 
-        exchangeFluidHalos_(domain, std::tie(get<"xm">(d)));
+        exchangeFluidHalos(domain, std::tie(get<"xm">(d)));
         timer.step("mpi::synchronizeHalos");
 
         computeVe(d, domain.box());
         timer.step("Generalized Volume Elements");
-        exchangeFluidHalos_(domain, get<"vx", "vy", "vz", "kx">(d));
+        exchangeFluidHalos(domain, get<"vx", "vy", "vz", "kx">(d));
         timer.step("mpi::synchronizeHalos");
 
         if (!iadTrioRequested_)
@@ -271,7 +271,7 @@ public:
         computeEOS(fluidFirst, fluidLast, d);
         timer.step("EquationOfState");
 
-        exchangeFluidHalos_(domain, get<"c11", "c12", "c13", "c22", "c23", "c33", "divv", "c">(d));
+        exchangeFluidHalos(domain, get<"c11", "c12", "c13", "c22", "c23", "c33", "divv", "c">(d));
         timer.step("mpi::synchronizeHalos");
 
         computeAVswitches(d, domain.box());
@@ -279,9 +279,9 @@ public:
 
         if (avClean)
         {
-            exchangeFluidHalos_(domain, get<"dV11", "dV12", "dV13", "dV22", "dV23", "dV33", "prho", "alpha">(d));
+            exchangeFluidHalos(domain, get<"dV11", "dV12", "dV13", "dV22", "dV23", "dV33", "prho", "alpha">(d));
         }
-        else { exchangeFluidHalos_(domain, get<"prho", "alpha">(d)); }
+        else { exchangeFluidHalos(domain, get<"prho", "alpha">(d)); }
         timer.step("mpi::synchronizeHalos");
 
         if (!iadTrioRequested_)
@@ -302,7 +302,7 @@ public:
         // just for correct neighbor count diagnostics
         cstone::fill(domain.exec(), cstone::rawPtr(d.nc) + nFluid, cstone::rawPtr(d.nc) + bufSize, 0u);
 
-        unpartition_(domain, simData);
+        unpartition(domain, simData);
         timer.step("partitionRestore");
 
         if (d.g != 0.0)
@@ -334,7 +334,7 @@ public:
                          cstone::rawPtr(d.ptype));
         timer.step("UpdateQuantities");
 
-        applyPartition_(domain, simData);
+        applyPartition(domain, simData);
         bool haveUnconvergedParticles = updateSmoothingLength(groups_.view(), d);
         if (haveUnconvergedParticles && not d.removeUnconvergedParticles)
         {
@@ -342,7 +342,7 @@ public:
         }
         timer.step("partition");
 
-        unpartition_(domain, simData);
+        unpartition(domain, simData);
         timer.step("partitionRestore");
     }
 
@@ -434,7 +434,7 @@ private:
     }
 
     template<class... Arrays>
-    void applyPermutation_(const Acc& exec, std::span<const cstone::LocalIndex> ordering, std::tuple<Arrays&...> arrays)
+    void applyPermutation(const Acc& exec, std::span<const cstone::LocalIndex> ordering, std::tuple<Arrays&...> arrays)
     {
         size_t bufSize = ordering.size();
         util::for_each_tuple(
@@ -449,7 +449,7 @@ private:
         cstone::gatherArrays(exec, ordering, 0, arrays, std::tie(partitionScratch_));
     }
 
-    void partition_(DomainType& domain, DataType& simData, size_t nFluid)
+    void partition(DomainType& domain, DataType& simData, size_t nFluid)
     {
         auto&  d       = simData.hydro;
         size_t bufSize = domain.nParticlesWithHalos();
@@ -462,25 +462,25 @@ private:
                              cstone::rawPtr(orderingInv_),
                              reinterpret_cast<unsigned*>(cstone::rawPtr(partitionScratch_)));
 
-        applyPartition_(domain, simData);
+        applyPartition(domain, simData);
     }
 
-    void applyPartition_(DomainType& domain, DataType& simData)
+    void applyPartition(DomainType& domain, DataType& simData)
     {
         auto&  d       = simData.hydro;
         size_t bufSize = domain.nParticlesWithHalos();
 
         if (ordering_.size() != bufSize) { throw std::runtime_error("ve-pt: partition ordering size mismatch\n"); }
 
-        applyPermutation_(domain.exec(), {cstone::rawPtr(ordering_), bufSize}, fixedGatherList(simData));
+        applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), bufSize}, fixedGatherList(simData));
         if (iadTrioRequested_)
         {
-            applyPermutation_(domain.exec(), {cstone::rawPtr(ordering_), bufSize},
-                              std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
+            applyPermutation(domain.exec(), {cstone::rawPtr(ordering_), bufSize},
+                            std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
         }
     }
 
-    void unpartition_(DomainType& domain, DataType& simData)
+    void unpartition(DomainType& domain, DataType& simData)
     {
         auto&  d       = simData.hydro;
         size_t bufSize = domain.nParticlesWithHalos();
@@ -490,18 +490,18 @@ private:
             throw std::runtime_error("ve-pt: inverse partition ordering size mismatch\n");
         }
 
-        applyPermutation_(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize}, fixedGatherList(simData));
+        applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize}, fixedGatherList(simData));
         if (iadTrioRequested_)
         {
-            applyPermutation_(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize},
-                              std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
+            applyPermutation(domain.exec(), {cstone::rawPtr(orderingInv_), bufSize},
+                            std::tie(get<"divv">(d), get<"curlv">(d), get<"gradh">(d)));
         }
 
         d.treeView = domain.octreeProperties();
     }
 
     template<class... Vectors>
-    void exchangeFluidHalos_(DomainType& domain, std::tuple<Vectors&...> arrays)
+    void exchangeFluidHalos(DomainType& domain, std::tuple<Vectors&...> arrays)
     {
         size_t bufSize = domain.nParticlesWithHalos();
         util::for_each_tuple(
