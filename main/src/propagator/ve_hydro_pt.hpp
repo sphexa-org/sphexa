@@ -125,8 +125,6 @@ protected:
 
     bool iadTrioRequested_{false};
 
-    bool removalPending_{false};
-
     /*! @brief the list of conserved particles fields with values preserved between iterations
      *
      * x, y, z, h and m are automatically considered conserved and must not be specified in this list
@@ -181,12 +179,6 @@ public:
         {
             domain.sync(get<"keys">(d), get<"x">(d), get<"y">(d), get<"z">(d), get<"h">(d),
                         std::tuple_cat(std::tie(get<"m">(d)), get<ConservedFields>(d)), get<DependentFields>(d));
-        }
-
-        if (removalPending_)
-        {
-            clearHaloRemovalMarks_(domain, simData);
-            removalPending_ = false;
         }
 
         d.treeView = domain.octreeProperties();
@@ -344,10 +336,9 @@ public:
 
         applyPartition_(domain, simData);
         bool haveUnconvergedParticles = updateSmoothingLength(groups_.view(), d);
-        if (haveUnconvergedParticles)
+        if (haveUnconvergedParticles && not d.removeUnconvergedParticles)
         {
-            if (not d.removeUnconvergedParticles) { throw std::runtime_error("Neighbor search did not converge\n"); }
-            removalPending_ = true;
+            throw std::runtime_error("Neighbor search did not converge\n");
         }
         timer.step("partition");
 
@@ -523,24 +514,6 @@ private:
             },
             arrays);
         fluidHalos_->exchangeHalos(domain.exec(), arrays, fluidHaloSendScratch_, fluidHaloRecvScratch_);
-    }
-
-    void clearHaloRemovalMarks_(const DomainType& domain, DataType& simData)
-    {
-        auto& d = simData.hydro;
-
-        auto sanitizeRange = [&domain, &d](size_t first, size_t last)
-        {
-            if (first >= last) { return; }
-
-            cstone::fill(domain.exec(), cstone::rawPtr(d.keys) + first, cstone::rawPtr(d.keys) + last, KeyType(0));
-            cstone::computeSfcKeys(domain.exec(), cstone::rawPtr(d.x) + first, cstone::rawPtr(d.y) + first,
-                                   cstone::rawPtr(d.z) + first, cstone::sfcKindPointer(cstone::rawPtr(d.keys)) + first,
-                                   last - first, domain.box());
-        };
-
-        sanitizeRange(0, domain.startIndex());
-        sanitizeRange(domain.endIndex(), domain.nParticlesWithHalos());
     }
 };
 
