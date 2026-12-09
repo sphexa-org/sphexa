@@ -159,7 +159,11 @@ public:
      */
     HOST_DEVICE_FUN constexpr AxesBits getBoxDimBits(unsigned maxLevels) const
     {
+#ifdef SPHEXA_MIXD_DISABLED
+        return AxesBits{maxLevels, maxLevels, maxLevels};
+#else
         return AxesBits{maxLevels, maxLevels, maxLevels} - axesBits_;
+#endif
     }
 
     //! @brief return the shortest coordinate range in any dimension
