@@ -77,8 +77,6 @@ __global__ void driftKernel(GroupView grp, float dt, float dt_back, util::array<
         util::tie(x[i], y[i], z[i])    = util::tie(Xnp1[0], Xnp1[1], Xnp1[2]);
         util::tie(vx[i], vy[i], vz[i]) = util::tie(Vnp1[0], Vnp1[1], Vnp1[2]);
 
-        // note: the energy branch below is unmasked (no ptype gate): driftPositions is only used by the
-        // bdt propagators in all-fluid configs
         if (temp != nullptr)
         {
             Thydro cv      = (constCv < 0) ? idealGasCv(mui[i], gamma) : constCv;
@@ -153,8 +151,8 @@ __global__ void computePositionsKernel(GroupView grp, float dt, util::array<floa
         util::tie(vx[i], vy[i], vz[i])       = util::tie(V[0], V[1], V[2]);
         util::tie(vx[i], vy[i], vz[i])       = util::tie(V[0], V[1], V[2]);
 
-        Tc   minDistanceFactor = min(adjustForFBC);
-        bool energyEnabled     = energyUpdateEnabled(ptype, i);
+        Tc minDistanceFactor         = min(adjustForFBC);
+        const bool energyEnabled     = energyUpdateEnabled(ptype, i);
         if (temp != nullptr && energyEnabled)
         {
             Thydro cv    = (constCv < 0) ? idealGasCv(mui[i], gamma) : constCv;

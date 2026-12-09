@@ -212,12 +212,6 @@ void driftPositions(const GroupView& grp, Dataset& d, float dt_forward, float dt
     }
 }
 
-/*! @brief drift all particles to the end of the time step (KDK position update)
- *
- * @param ptype  particle class per particle: 0 = fluid, non-zero = gravity-only; nullptr treats
- *               every particle as fluid. Gates the energy update: it reads garbage du/du_m1 for
- *               non-fluid particles and would corrupt temp/u and du_m1.
- */
 template<class T, class Dataset>
 void computePositions(const GroupView& grp, Dataset& d, const cstone::Box<T>& box, float dt_forward,
                       util::array<float, Timestep::maxNumRungs> dt_m1, const uint8_t* rung = nullptr,
