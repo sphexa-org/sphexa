@@ -185,13 +185,7 @@ public:
     std::vector<std::string> conservedFields() const override
     {
         std::vector<std::string> ret{"x", "y", "z", "h", "m"};
-        for_each_tuple(
-            [&ret](auto f)
-            {
-                // ptype is an internal classification field, not part of the default output selection
-                if (std::string_view(f.value) != "ptype") { ret.push_back(f.value); }
-            },
-            make_tuple(ConservedFields{}));
+        for_each_tuple([&ret](auto f) { ret.push_back(f.value); }, make_tuple(ConservedFields{}));
         return ret;
     }
 
@@ -575,12 +569,13 @@ public:
 
         using HydroData = std::decay_t<decltype(d)>;
 
-        // every ve-pt dump carries ptype: append it to the local output selection iff not already requested
+        // ptype is in the default output selection (conservedFields), but an explicit -f list replaces it.
+        // Refuse to dump without the particle classes: a restart would zero-fill ptype and silently
+        // reclassify all gravity-only particles as fluid.
         int ptypeIdx = int(cstone::getFieldIndex("ptype", HydroData::fieldNames));
         if (std::find(indicesDone.begin(), indicesDone.end(), ptypeIdx) == indicesDone.end())
         {
-            indicesDone.push_back(ptypeIdx);
-            namesDone.push_back("ptype");
+            throw std::runtime_error("ve-pt output requires 'ptype' in the field list, add it to -f");
         }
 
         // prho and c are EOS outputs produced in phase 7 (computeEOS over the fluid range), so they are
