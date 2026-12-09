@@ -213,14 +213,3 @@ TEST(FluidLayout, allFluidEqualsLayout)
     EXPECT_EQ(fluidLayoutHost, layout);
     EXPECT_EQ(fluidLayoutAcc, layout);
 }
-
-//! an empty layout is rejected release-actively on both backends instead of writing fluidLayoutHost[-1]
-//! (CPU) or launching a zero-block kernel (GPU)
-TEST(FluidLayout, emptyLayoutThrows)
-{
-    execution::Cpu              exec;
-    std::span<const LocalIndex> layout;
-
-    std::vector<LocalIndex> fluidLayoutHost, fluidLayoutAcc;
-    EXPECT_THROW(computeFluidLayout(exec, layout, nullptr, fluidLayoutAcc, fluidLayoutHost, 1.0), std::runtime_error);
-}

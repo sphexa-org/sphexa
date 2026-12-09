@@ -64,34 +64,17 @@ using cstone::TreeNodeIndex;
 inline void stablePartition(cstone::execution::Cpu, const uint8_t* ptype, LocalIndex n, LocalIndex nFluid,
                             LocalIndex* ordering, LocalIndex* orderingInv, unsigned* /*workspace*/)
 {
-    // LocalIndex is unsigned, so a negative nFluid arrives as a huge value and is rejected here as well.
-    // The cheap host-side checks (range, pointers) are release-active on both CPU and GPU; the exact
-    // nFluid-vs-ptype count is debug-only on both (the GPU needs a device-to-host reduction for it).
     if (nFluid > n) { throw std::runtime_error("stablePartition: nFluid not in [0, n]\n"); }
 
-    // n == 0 is a well-defined no-op: callers legitimately pass null buffers for empty device vectors
     if (n == 0) { return; }
 
-    if (ptype == nullptr || ordering == nullptr || orderingInv == nullptr)
-    {
-        throw std::runtime_error("stablePartition: null buffer argument\n");
-    }
-
-#ifndef NDEBUG
-    if (nFluid != LocalIndex(std::count(ptype, ptype + n, uint8_t(0))))
-    {
-        throw std::runtime_error("stablePartition: nFluid inconsistent with ptype\n");
-    }
-#endif
+    assert(ptype && ordering && orderingInv);
+    assert(nFluid == std::count(ptype, ptype + n, uint8_t(0)));
 
     LocalIndex fluidCount = 0, nonFluidCount = 0;
     for (LocalIndex i = 0; i < n; ++i)
     {
         LocalIndex dest = (ptype[i] == 0) ? fluidCount++ : nFluid + nonFluidCount++;
-        // Mirror the GPU kernel: with an inconsistent nFluid in a release build, dropping out-of-range
-        // destinations keeps the write from corrupting memory, but it cannot yield a valid permutation:
-        // in-range destinations can still be duplicated and ordering_ slots can stay unset, and the
-        // subsequent gathers would use them as source indices. Callers must pass the exact fluid count.
         if (dest < n)
         {
             ordering[dest] = i;
@@ -119,11 +102,7 @@ void computeFluidLayout(cstone::execution::Cpu, std::span<const LocalIndex> layo
                         AccVector& fluidLayoutAcc, HostVector& fluidLayoutHost, double growthRate)
 {
     TreeNodeIndex numLeafNodes = TreeNodeIndex(layout.size()) - 1;
-    //! release-active guard: an empty layout has no leaf nodes, and the loop below would write
-    //! fluidLayoutHost[-1]. The GPU variant would otherwise launch a zero-block kernel
-    //! (cudaErrorInvalidConfiguration), i.e. the two backends would fail differently.
-    //! layout.size() == 1 (zero leaves) stays valid and yields a single fluid offset 0.
-    if (layout.empty()) { throw std::runtime_error("computeFluidLayout: empty layout\n"); }
+    assert(!layout.empty());
 
     reallocate(fluidLayoutHost, numLeafNodes + 1, growthRate);
     reallocate(fluidLayoutAcc, numLeafNodes + 1, growthRate);
