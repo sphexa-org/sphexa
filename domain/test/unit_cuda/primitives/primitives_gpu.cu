@@ -14,8 +14,6 @@
  *
  */
 
-#include <cmath>
-#include <limits>
 #include <numeric>
 #include <vector>
 #include <thrust/device_vector.h>
@@ -41,27 +39,4 @@ TEST(PrimitivesGpu, MinMax)
 
     EXPECT_EQ(min, 1.);
     EXPECT_EQ(max, 10.);
-}
-
-TEST(PrimitivesGpu, MaxAbsNaN)
-{
-    using thrust::raw_pointer_cast;
-
-    StreamHolder stream;
-
-    thrust::device_vector<double> empty;
-    EXPECT_EQ(maxAbsNaN(stream.exec(), raw_pointer_cast(empty.data()), raw_pointer_cast(empty.data())), 0.0);
-
-    thrust::device_vector<double> finite = std::vector<double>{1., -5., 3.};
-    EXPECT_EQ(
-        maxAbsNaN(stream.exec(), raw_pointer_cast(finite.data()), raw_pointer_cast(finite.data()) + finite.size()),
-        5.0);
-
-    thrust::device_vector<double> withNaN = std::vector<double>{1., std::numeric_limits<double>::quiet_NaN(), 3.};
-    EXPECT_TRUE(std::isnan(
-        maxAbsNaN(stream.exec(), raw_pointer_cast(withNaN.data()), raw_pointer_cast(withNaN.data()) + withNaN.size())));
-
-    thrust::device_vector<double> withInf = std::vector<double>{1., std::numeric_limits<double>::infinity(), 3.};
-    EXPECT_TRUE(std::isnan(
-        maxAbsNaN(stream.exec(), raw_pointer_cast(withInf.data()), raw_pointer_cast(withInf.data()) + withInf.size())));
 }

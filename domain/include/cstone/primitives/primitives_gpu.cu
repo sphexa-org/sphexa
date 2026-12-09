@@ -13,8 +13,6 @@
  * @author Sebastian Keller <sebastian.f.keller@gmail.com>
  */
 
-#include <cmath>
-#include <limits>
 #include <stdexcept>
 
 #include <thrust/binary_search.h>
@@ -198,28 +196,6 @@ std::tuple<T, T> minMax(execution::Gpu exec, const T* first, const T* last)
 template std::tuple<double, double> minMax(execution::Gpu, const double*, const double*);
 template std::tuple<float, float> minMax(execution::Gpu, const float*, const float*);
 template std::tuple<unsigned, unsigned> minMax(execution::Gpu, const unsigned*, const unsigned*);
-
-template<class T>
-struct MaxAbsNaN
-{
-    HOST_DEVICE_FUN T operator()(T a, T b) const
-    {
-        if (not std::isfinite(a) or not std::isfinite(b)) { return std::numeric_limits<T>::quiet_NaN(); }
-        return a < b ? b : a;
-    }
-};
-
-template<class T>
-T maxAbsNaN(execution::Gpu exec, const T* first, const T* last)
-{
-    if (first == last) { return T(0); }
-    return thrust::transform_reduce(
-        thrustExecPolicy(exec), first, last, [] HOST_DEVICE_FUN(const T v) { return v < T(0) ? -v : v; }, T(0),
-        MaxAbsNaN<T>{});
-}
-
-template float maxAbsNaN(execution::Gpu, const float*, const float*);
-template double maxAbsNaN(execution::Gpu, const double*, const double*);
 
 using thrust::get;
 

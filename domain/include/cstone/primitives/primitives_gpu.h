@@ -73,9 +73,6 @@ template<class T>
 extern std::tuple<T, T> minMax(execution::Gpu exec, const T* first, const T* last);
 
 template<class T>
-extern T maxAbsNaN(execution::Gpu exec, const T* first, const T* last);
-
-template<class T>
 T maxNormSquare(execution::Gpu exec, const T* x, const T* y, const T* z, size_t numElements);
 
 template<class T>
