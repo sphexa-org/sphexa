@@ -197,7 +197,7 @@ void markNonFluidFraction(Dataset& d, double frac, bool contiguous = false)
         throw std::runtime_error("nonfluid fraction must be in [0:1]\n");
     }
     if (frac == 0.0) { return; }
-    if (frac > 0.5 && not contiguous)
+    if (frac > 0.5 && frac < 1.0 && not contiguous)
     {
         throw std::runtime_error("nonfluid fraction > 0.5 requires contiguous selection (--nonfluid-contiguous): "
                                  "the id % stride rule cannot realize it (stride rounds to 1, i.e. every particle "
