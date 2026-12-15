@@ -32,6 +32,7 @@
  * @author Sebastian Keller <sebastian.f.keller@gmail.com>
  */
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +43,7 @@
 #include "cstone/domain/domain.hpp"
 
 #include "init/factory.hpp"
+#include "init/utils.hpp"
 #include "io/arg_parser.hpp"
 #include "io/factory.hpp"
 #include "observables/factory.hpp"
@@ -111,6 +113,17 @@ int main(int argc, char** argv)
     std::string              outFile              = parser.get("-o", "dump_" + removeModifiers(initCond));
     std::string              profFile             = parser.get("-op", std::string("profile"));
     const bool               disableNeighborLists = parser.exists("--disable-neighbor-lists");
+    const double             nonFluidFrac         = parser.get("--nonfluid-frac", 0.0);
+    const bool               nonFluidContiguous   = parser.exists("--nonfluid-contiguous");
+
+    if (std::isnan(nonFluidFrac) || nonFluidFrac < 0.0 || nonFluidFrac > 1.0)
+    {
+        throw std::runtime_error("--nonfluid-frac must be in [0, 1], got " + std::to_string(nonFluidFrac) + "\n");
+    }
+    if (nonFluidContiguous && nonFluidFrac <= 0.0)
+    {
+        throw std::runtime_error("--nonfluid-contiguous requires an explicit --nonfluid-frac\n");
+    }
 
     std::ofstream nullOutput("/dev/null");
     std::ostream& output = (quiet || rank) ? nullOutput : std::cout;
@@ -123,6 +136,8 @@ int main(int argc, char** argv)
     auto propagator  = propagatorFactory<Domain, Dataset>(propChoice, avClean, output, rank, simInit->constants());
     auto observables = observablesFactory<Dataset>(simInit->constants(), constantsFile);
 
+    simInit->setNonFluidFraction(nonFluidFrac, nonFluidContiguous);
+
     Dataset simData;
     simData.comm = MPI_COMM_WORLD;
 
@@ -132,6 +147,12 @@ int main(int argc, char** argv)
 
     propagator->addCounters(pmroot, getNumLocalRanks(numRanks));
     propagator->activateFields(simData);
+    if (nonFluidFrac > 0.0 and not simData.hydro.isAllocated("ptype"))
+    {
+        throw std::runtime_error("--nonfluid-frac requires the particle-class field 'ptype', which is only "
+                                 "allocated by the 've-pt' propagator, but --prop " +
+                                 propChoice + " was selected\n");
+    }
     propagator->load(initCond, fileReader.get());
     auto box = simInit->init(rank, numRanks, problemSize, simData, fileReader.get());
 
@@ -303,5 +324,13 @@ void printHelp(char* name, int rank)
 
         printf("\t--disable-neighbor-lists \t Disable neighbor lists and instead always traverse the full octree\n\
                 \t for finding particle-particle interactions\n\n");
+
+        printf("\t--nonfluid-frac F \t Mark fraction F of the particles as non-fluid (gravity-only).\n\
+                \t Per-init option. ptype restored from an input dump is kept as is and re-marking with a\n\
+                \t different fraction unions the classes (debug option, not detected).\n\
+                \t Valid range [0:0.5], or [0:1] with --nonfluid-contiguous. [default 0]\n\n");
+
+        printf("\t--nonfluid-contiguous \t Use contiguous selection (ids < F*Ntotal) with --nonfluid-frac instead\n\
+                \t of the spread rule; can empty a rank. Requires --nonfluid-frac. Temporary test-only option.\n\n");
     }
 }

@@ -310,8 +310,7 @@ public:
     void setStep(std::string path, int step, FileMode mode) override
     {
         closeStep();
-        pathStep_ = path;
-        h5File_   = fileutils::openH5Part(path, H5_O_RDWR, comm_);
+        h5File_ = fileutils::openH5Part(path, H5_O_RDWR, comm_);
 
         if (H5GetNumSteps(h5File_) == 0) { return; }
 
@@ -345,6 +344,12 @@ public:
     {
         if (h5File_) { return fileutils::stepAttributeNames(h5File_); }
         else { throw std::runtime_error("Cannot read file attributes: file not opened\n"); }
+    }
+
+    std::vector<std::string> datasetNames() override
+    {
+        if (h5File_) { return fileutils::datasetNames(h5File_); }
+        else { throw std::runtime_error("Cannot read datasets: file not opened\n"); }
     }
 
     int64_t fileAttributeSize(const std::string& key) override
@@ -443,10 +448,9 @@ private:
     int      rank_{0};
     MPI_Comm comm_;
 
-    int64_t     firstIndex_, lastIndex_;
-    int64_t     localCount_;
-    int64_t     globalCount_;
-    std::string pathStep_;
+    int64_t firstIndex_, lastIndex_;
+    int64_t localCount_;
+    int64_t globalCount_;
 
     h5_file_t h5File_;
 };

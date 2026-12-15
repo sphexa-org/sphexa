@@ -31,6 +31,10 @@
 
 #pragma once
 
+#include <algorithm>
+#include <string_view>
+#include <type_traits>
+
 #include "cstone/primitives/primitives_acc.hpp"
 #include "cstone/sfc/box.hpp"
 
@@ -40,6 +44,17 @@
 namespace sphexa
 {
 
+//! @brief detect a ptype member (ParticlesData has one; e.g. ChemistryData does not)
+template<class Dataset, class = void>
+struct HasPtype : std::false_type
+{
+};
+
+template<class Dataset>
+struct HasPtype<Dataset, std::void_t<decltype(std::declval<Dataset&>().ptype)>> : std::true_type
+{
+};
+
 template<class Dataset>
 void restoreDataset(IFileReader* reader, Dataset& d)
 {
@@ -47,18 +62,35 @@ void restoreDataset(IFileReader* reader, Dataset& d)
     d.resize(reader->localNumParticles());
 
     auto fieldPointers = d.data();
+    auto datasetNames  = reader->datasetNames();
+
     for (size_t i = 0; i < fieldPointers.size(); ++i)
     {
         if (d.isConserved(i))
         {
+            std::string datasetName = Dataset::prefix + d.fieldNames[i];
+            // missing conserved dataset is tolerated for ptype for backwards compatibility
+            if (std::find(datasetNames.begin(), datasetNames.end(), datasetName) == datasetNames.end())
+            {
+                if constexpr (HasPtype<Dataset>::value)
+                {
+                    if (std::string_view(d.fieldNames[i]) == "ptype")
+                    {
+                        if (reader->rank() == 0) { std::cout << "ptype not in file, zero-filled" << std::endl; }
+                        cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0);
+                        continue;
+                    }
+                }
+                throw std::runtime_error("Dataset '" + datasetName + "' not found in input file\n");
+            }
             if (reader->rank() == 0) { std::cout << "restoring " << d.fieldNames[i]; }
             auto t0 = std::chrono::high_resolution_clock::now();
             std::visit(
-                [reader, key = d.fieldNames[i]](auto field)
+                [reader, &datasetName](auto field)
                 {
                     using T = std::remove_reference<decltype(*field->data())>::type;
                     std::vector<T> tmp(field->size());
-                    reader->readField(Dataset::prefix + key, tmp.data());
+                    reader->readField(datasetName, tmp.data());
                     *field = std::move(tmp);
                 },
                 fieldPointers[i]);
@@ -147,6 +179,11 @@ public:
         using KeyType = typename Dataset::KeyType;
         using T       = typename Dataset::RealType;
 
+        //! @brief open the source step here: the constructor's readFileAttributes closes the reader, and
+        //! unlike FileInit this initializer relied on a reader left open by the caller. Without this,
+        //! localNumParticles/readField below (and the ptype presence query) see a closed file.
+        reader->setStep(h5_fname, -1, FileMode::independent);
+
         size_t numParticlesInFile = reader->localNumParticles();
         size_t numParticlesSplit  = numParticlesInFile * numSplits;
 
@@ -227,15 +264,15 @@ public:
         }
 
         auto replicateField = [&sfcOrder, numParticlesInFile, numParticlesSplit,
-                               this](IFileReader* reader, const std::string& key, auto& dest, T scale)
+                               this](IFileReader* reader, const std::string& key, auto& dest, auto scale)
         {
-            std::vector<T> src(numParticlesInFile), tmp(numParticlesInFile);
+            using DestVectorType = std::decay_t<decltype(dest)>::value_type;
+            std::vector<DestVectorType> src(numParticlesInFile), tmp(numParticlesInFile);
             reader->readField(key, src.data());
             cstone::gather<cstone::LocalIndex>(sfcOrder, src.data(), tmp.data());
             swap(src, tmp);
             tmp.clear();
 
-            using DestVectorType = std::decay_t<decltype(dest)>::value_type;
             std::vector<DestVectorType> outTmp(numParticlesSplit);
 #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < numParticlesInFile; ++i)
@@ -256,6 +293,16 @@ public:
         else if (d.isAllocated("u")) { replicateField(reader, "u", d.u, T(1)); }
         cstone::fill(d.exec, d.du_m1.begin(), d.du_m1.end(), 0);
         cstone::fill(d.exec, d.rung.begin(), d.rung.end(), 0);
+        //! @brief restore the particle classes when the split input carries ptype. Zero-filling
+        //! unconditionally would silently drop the non-fluid classes of a pre-marked IC.
+        if (d.isAllocated("ptype"))
+        {
+            auto datasetNames = reader->datasetNames();
+            auto ptypeName    = d.prefix + std::string("ptype");
+            bool havePtype    = std::find(datasetNames.begin(), datasetNames.end(), ptypeName) != datasetNames.end();
+            if (havePtype) { replicateField(reader, "ptype", d.ptype, 1); }
+            else { cstone::fill(d.exec, d.ptype.begin(), d.ptype.end(), 0); }
+        }
         cstone::scale(d.exec, d.vx.data(), d.vx.data() + d.vx.size(), d.x_m1.data(), d.minDt);
         cstone::scale(d.exec, d.vy.data(), d.vy.data() + d.vy.size(), d.y_m1.data(), d.minDt);
         cstone::scale(d.exec, d.vz.data(), d.vz.data() + d.vz.size(), d.z_m1.data(), d.minDt);

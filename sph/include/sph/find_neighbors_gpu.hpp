@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "cstone/sfc/box.hpp"
 #include "cstone/traversal/groups.hpp"
 
@@ -10,7 +12,8 @@ namespace sph
 {
 
 void findNeighborsSfc(const GroupView& groups, sphexa::ParticlesData<cstone::execution::Gpu>& d,
-                      const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups = false);
+                      const cstone::Box<SphTypes::CoordinateType>& box, bool subgroups = false,
+                      std::optional<cstone::LocalIndex> totalBodies = std::nullopt);
 
 template<class Th, class KeyType>
 extern bool updateSmoothingLengthGpu(const GroupView&, unsigned ng0, const unsigned* nc, Th* h, KeyType* keys);
