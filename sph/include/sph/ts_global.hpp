@@ -76,13 +76,13 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
 {
     using T = std::decay_t<decltype(*d.divv.data())>;
 
-    T maxDivv = -INFINITY;
+    T maxDivv = 0;
     if constexpr (d.useGpu)
     {
         if (d.divv.empty()) { throw std::runtime_error("Divv needs to be available in rhoTimestep\n"); }
         auto minmax =
             cstone::minMax(cstone::execution::gpuDefaultStream, rawPtr(d.divv) + first, rawPtr(d.divv) + last);
-        maxDivv = std::get<1>(minmax);
+        maxDivv = std::max(std::abs(std::get<0>(minmax)), std::abs(std::get<1>(minmax)));
     }
     else
     {
@@ -91,10 +91,10 @@ auto rhoTimestep(size_t first, size_t last, const Dataset& d)
 #pragma omp parallel for reduction(max : maxDivv)
         for (size_t i = first; i < last; ++i)
         {
-            maxDivv = std::max(d.divv[i], maxDivv);
+            maxDivv = std::max(std::abs(d.divv[i]), maxDivv);
         }
     }
-    return d.Krho / std::abs(maxDivv);
+    return d.Krho / maxDivv;
 }
 
 template<class Dataset, class... Ts>
